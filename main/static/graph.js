@@ -573,22 +573,59 @@ function expandNodesInPath(path) {
 function highlightHoldNode(accountNumber) {
   if (!g || !accountNumber) return;
   g.selectAll('.node rect').classed('hold-highlight', false);
-  let matchedNode = null;
+  let matchedNodes = [];
   g.selectAll('.node').each(function (d) {
     const name = d?.data?.name ? String(d.data.name).trim() : '';
     if (name === String(accountNumber).trim()) {
       d3.select(this).select('rect').classed('hold-highlight', true);
-      matchedNode = d;
+      matchedNodes.push(d);
     }
   });
 
-  if (matchedNode && svg) {
+  if (matchedNodes.length === 1 && svg) {
+    const matchedNode = matchedNodes[0];
     const svgNode = svg.node();
     const width = svgNode.clientWidth || 1200;
     const height = svgNode.clientHeight || 800;
     const scale = 0.85; // A clean zoom level for details
     const translateX = (width / 2) - (matchedNode.x * scale);
     const translateY = (height / 2) - (matchedNode.y * scale);
+
+    svg.transition()
+      .duration(800)
+      .call(
+        globalThis.zoomBehavior.transform,
+        d3.zoomIdentity.translate(translateX, translateY).scale(scale)
+      );
+  } else if (matchedNodes.length > 1 && svg) {
+    // Zoom and pan to fit all matched nodes in view!
+    let minX = Infinity, maxX = -Infinity;
+    let minY = Infinity, maxY = -Infinity;
+    matchedNodes.forEach(d => {
+      if (d.x < minX) minX = d.x;
+      if (d.x > maxX) maxX = d.x;
+      if (d.y < minY) minY = d.y;
+      if (d.y > maxY) maxY = d.y;
+    });
+
+    const svgNode = svg.node();
+    const width = svgNode.clientWidth || 1200;
+    const height = svgNode.clientHeight || 800;
+
+    // Pad the bounds slightly
+    const dx = maxX - minX || 250;
+    const dy = maxY - minY || 140;
+    const x = (minX + maxX) / 2;
+    const y = (minY + maxY) / 2;
+
+    const padding = 120; // safe padding
+    const scaleX = (width - padding * 2) / dx;
+    const scaleY = (height - padding * 2) / dy;
+    let scale = Math.min(scaleX, scaleY);
+    scale = Math.max(0.12, Math.min(scale, 0.8)); // restrict bounds
+
+    const translateX = (width / 2) - (x * scale);
+    const translateY = (height / 2) - (y * scale);
 
     svg.transition()
       .duration(800)
@@ -609,52 +646,75 @@ function restoreOriginalChildren() {
   });
 }
 
+function findAllPathsToAccount(root, accountNumber) {
+  if (!root || !accountNumber) return [];
+  const target = String(accountNumber).trim();
+  const foundPaths = [];
+  const stack = [{ node: root, path: [root] }];
+
+  while (stack.length > 0) {
+    const { node, path } = stack.pop();
+    const name = node?.data?.name ? String(node.data.name).trim() : '';
+    if (name === target) {
+      foundPaths.push(path);
+    }
+
+    const next = [];
+    if (node.children) next.push(...node.children);
+    if (node._children) next.push(...node._children);
+    next.forEach(child => stack.push({ node: child, path: [...path, child] }));
+  }
+  return foundPaths;
+}
+
 function expandHoldAccount(accountNumber) {
-  const path = findPathToAccount(currentRoot, accountNumber);
-  if (!path) {
+  const paths = findAllPathsToAccount(currentRoot, accountNumber);
+  if (!paths || paths.length === 0) {
     showToast('Account not found in the current graph.', 'error');
     return;
   }
 
-  // For each node in the path (except the target itself)
-  for (let i = 0; i < path.length - 1; i++) {
-    const parentNode = path[i];
-    const childNode = path[i + 1];
+  // For each path we found
+  paths.forEach(path => {
+    for (let i = 0; i < path.length - 1; i++) {
+      const parentNode = path[i];
+      const childNode = path[i + 1];
 
-    if (parentNode.burst) {
-      // Save the original children array for this burst node
-      if (!parentNode._original_children) {
-        parentNode._original_children = parentNode.children || parentNode._children || [];
-      }
-      // Find the summary node if it exists
-      const summaryNode = parentNode._original_children.find(c => c.data.is_summary_node);
-      
-      // Get current children or start empty
-      let currentChildren = parentNode.children || [];
-      
-      // Remove summary node from current list if it's there
-      currentChildren = currentChildren.filter(c => c !== summaryNode);
-      
-      // Append the new child path node if not already present
-      if (!currentChildren.includes(childNode)) {
-        currentChildren.push(childNode);
-      }
-      
-      // Append the summary node back to the end
-      if (summaryNode) {
-        currentChildren.push(summaryNode);
-      }
-      
-      parentNode.children = currentChildren;
-      parentNode._children = null;
-    } else {
-      // Expand non-burst parent nodes in the path normally (keep all siblings)
-      if (parentNode._children) {
-        parentNode.children = parentNode._children;
+      if (parentNode.burst) {
+        // Save the original children array for this burst node
+        if (!parentNode._original_children) {
+          parentNode._original_children = parentNode.children || parentNode._children || [];
+        }
+        // Find the summary node if it exists
+        const summaryNode = parentNode._original_children.find(c => c.data.is_summary_node);
+        
+        // Get current children or start empty
+        let currentChildren = parentNode.children || [];
+        
+        // Remove summary node from current list if it's there
+        currentChildren = currentChildren.filter(c => c !== summaryNode);
+        
+        // Append the new child path node if not already present
+        if (!currentChildren.includes(childNode)) {
+          currentChildren.push(childNode);
+        }
+        
+        // Append the summary node back to the end
+        if (summaryNode) {
+          currentChildren.push(summaryNode);
+        }
+        
+        parentNode.children = currentChildren;
         parentNode._children = null;
+      } else {
+        // Expand non-burst parent nodes in the path normally (keep all siblings)
+        if (parentNode._children) {
+          parentNode.children = parentNode._children;
+          parentNode._children = null;
+        }
       }
     }
-  }
+  });
 
   drawTree(currentRoot);
   highlightHoldNode(accountNumber);
@@ -732,7 +792,7 @@ fetch(`/graph_data/${ackNo}`)
 
     const cleanedData = deepCleanData(data);
     if (!cleanedData?.children || cleanedData.children.length === 0) {
-      console.log('No valid graph data found.');
+      console.log('No valid graph data found - cleanedData:', cleanedData);
       const chartEl = document.getElementById('chart');
       if (chartEl) {
         chartEl.textContent = '';
@@ -1664,6 +1724,7 @@ function drawTree(root) {
 
     // 💥: Burst transaction node (20+ children)
     const totalChildren = d.burst_total_count || (d.children?.length || 0) + (d._children?.length || 0);
+    console.log("Node:", d.data.name, "burst:", d.burst, "total_count:", d.burst_total_count, "children:", d.children?.length, "_children:", d._children?.length, "computed_total:", totalChildren);
 
     if (d.burst || totalChildren >= 20) {
       if (!d.burst) {
