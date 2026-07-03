@@ -620,6 +620,9 @@ th.fb-sort-desc::after { content: ' ▼'; opacity: 1; font-size: 11px; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  /* Locate pulse is a functional locator cue, not decoration — keep it visible
+     even when the OS requests reduced motion (its JS timer bounds the duration) */
+  .node rect.hold-highlight { animation-duration: 1s !important; }
 }
 
 /* ─── PRINT (letters / reports) ─────────────────────────────── */

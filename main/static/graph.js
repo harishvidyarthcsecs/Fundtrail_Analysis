@@ -487,12 +487,19 @@ function expandNodesInPath(path) {
   });
 }
 
+let holdPulseTimer = null;
+
+// Stop the Locate pulse everywhere (single owner of the highlight lifetime).
+function stopHoldPulse() {
+  if (holdPulseTimer) { clearTimeout(holdPulseTimer); holdPulseTimer = null; }
+  if (g) g.selectAll('.node rect.hold-highlight').classed('hold-highlight', false);
+  if (svg) svg.on('pointerdown.holdPulse', null);
+}
+
 function highlightHoldNode(accountNumber) {
   if (!g || !accountNumber) return;
   // Fix: Locate pulse — stop any node currently pulsing so only one pulses at a time
-  g.selectAll('.node rect.hold-highlight')
-    .on('animationend.holdPulse', null)
-    .classed('hold-highlight', false);
+  stopHoldPulse();
   let matchedNodes = [];
   g.selectAll('.node').each(function (d) {
     const name = d?.data?.name ? String(d.data.name).trim() : '';
@@ -501,13 +508,15 @@ function highlightHoldNode(accountNumber) {
       const rectNode = rect.node();
       // Fix: force reflow so a repeat Locate on the same node restarts the animation
       if (rectNode) void rectNode.getBoundingClientRect();
-      rect.classed('hold-highlight', true)
-        .on('animationend.holdPulse', function () {
-          d3.select(this).classed('hold-highlight', false).on('animationend.holdPulse', null);
-        });
+      rect.classed('hold-highlight', true);
       matchedNodes.push(d);
     }
   });
+  // JS-owned pulse lifetime: 15s or the next click on the graph — deterministic on
+  // every machine (animationend + prefers-reduced-motion made it stop after ~3s or
+  // instantly depending on the laptop's OS animation settings).
+  holdPulseTimer = setTimeout(stopHoldPulse, 15000);
+  if (svg) svg.on('pointerdown.holdPulse', stopHoldPulse);
 
   if (matchedNodes.length === 1 && svg) {
     const matchedNode = matchedNodes[0];

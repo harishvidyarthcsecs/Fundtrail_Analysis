@@ -826,12 +826,14 @@
       }
     }
 
-    /* Fix: Locate blue pulse — finite (~3s), applied by highlightHoldNode, removed on animationend */
+    /* Fix: Locate blue pulse — runs until highlightHoldNode's JS timer (15s) or the
+       next click on the graph removes the class; iteration count in CSS proved
+       machine-dependent (reduced-motion / animationend differences between laptops) */
     .node rect.hold-highlight {
       stroke: #2563eb !important;
       stroke-width: 4px !important;
       filter: drop-shadow(0 0 6px #2563eb);
-      animation: blink-blue-node 1s ease-in-out 3;
+      animation: blink-blue-node 1s ease-in-out infinite;
     }
 
     .nav-button {
