@@ -72,8 +72,8 @@
         <td class="num">₹{{ '{:,.2f}'.format(c.refunded) }}</td>
         <td class="num">
           <div class="flex items-center gap-2" style="justify-content:flex-end">
-            <span>{{ '%.1f'|format(c.pct) }}%</span>
             <span class="progress-bar" style="width:70px"><span style="width:{{ [c.pct, 100]|min }}%"></span></span>
+            <span>{{ '%.1f'|format(c.pct) }}%</span>
           </div>
         </td>
         <td class="num">{{ c.txns }}</td>

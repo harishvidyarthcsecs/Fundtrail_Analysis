@@ -38,7 +38,7 @@
           <td class="mono font-semibold">{{ c.ack_no }}</td>
           <td>{% set st = c.status or 'Open' %}
             <span class="badge {{ 'badge-closed' if st == 'Closed' else 'badge-progress' if st == 'Under Investigation' else 'badge-open' }}">{{ st }}</span></td>
-          <td class="truncate">{{ c.file_name or '—' }}</td>
+          <td class="truncate" title="{{ c.file_name or '' }}">{{ c.file_name or '—' }}</td>
           <td class="flex gap-2">
             <a class="btn btn-ghost btn-sm" href="{{ url_for('graph_tree1', ack_no=c.ack_no) }}">Graph</a>
             <a class="btn btn-ghost btn-sm" href="{{ url_for('case_timeline', ack_no=c.ack_no) }}">Timeline</a>

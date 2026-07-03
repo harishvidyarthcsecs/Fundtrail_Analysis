@@ -328,7 +328,7 @@ body.nav-collapsed #navCollapse svg { transform: scaleX(-1); }
 .ds-table tbody tr:last-child td { border-bottom: none; }
 .ds-table .row-link { cursor: pointer; }
 .ds-table .truncate { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ds-table .truncate:hover { overflow: visible; white-space: normal; }
+/* Full value shown via title tooltip; in-flow hover expansion overlapped adjacent cells */
 th.sortable { cursor: pointer; user-select: none; }
 th.sortable::after { content: ' ↕'; color: var(--color-text-muted); }
 th.sortable.sort-asc::after  { content: ' ↑'; color: var(--color-primary); }

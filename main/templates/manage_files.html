@@ -39,7 +39,7 @@
       {% for f in file_stats %}
       <tr>
         <td>{{ loop.index }}</td>
-        <td class="truncate font-semibold">{{ f['filename'] }}</td>
+        <td class="truncate font-semibold" title="{{ f['filename'] }}">{{ f['filename'] }}</td>
         <td>{{ f['uploader'] }}</td>
         <td>{{ f['upload_time'] }}</td>
         <td class="num">{{ f['txn_count'] }}</td>

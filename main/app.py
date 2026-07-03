@@ -5412,6 +5412,11 @@ _STATE_OK = lambda col=Transaction.state: and_(  # noqa: E731
     col.isnot(None), col != "", func.upper(func.trim(col)) != "UNKNOWN"
 )
 
+# Sample State only (accepts "Sample State" / "Sample State" / case variants)
+_TN_ONLY = lambda col=Transaction.state: (  # noqa: E731
+    func.upper(func.replace(func.trim(col), " ", "")) == "Sample State"
+)
+
 
 def analytics_geo_breakdowns(ack_subq, all_cases=False):
     """All state/district(city)/bank breakdowns for the analytics page, ORM-only.
@@ -5439,7 +5444,7 @@ def analytics_geo_breakdowns(ack_subq, all_cases=False):
             scoped.with_entities(
                 Transaction.state, Transaction.city, func.count(Transaction.id),
                 func.sum(Transaction.amount), func.count(func.distinct(Transaction.account_number)),
-            ).filter(_STATE_OK()).group_by(Transaction.state, Transaction.city)
+            ).filter(_STATE_OK(), _TN_ONLY()).group_by(Transaction.state, Transaction.city)
             .order_by(desc(func.count(Transaction.id)))
         )
     ]
@@ -5455,7 +5460,7 @@ def analytics_geo_breakdowns(ack_subq, all_cases=False):
                 func.max(Transaction.state), func.max(Transaction.city),
                 func.count(func.distinct(Transaction.ack_no)).label("ncases"),
                 func.sum(Transaction.amount),
-            ).filter(Transaction.account_number.isnot(None), Transaction.account_number != "")
+            ).filter(Transaction.account_number.isnot(None), Transaction.account_number != "", _TN_ONLY())
             .group_by(Transaction.account_number)
             .having(func.count(func.distinct(Transaction.ack_no)) > 1)
             .order_by(desc("ncases"))
@@ -7028,12 +7033,18 @@ def audit_logs():
     f_from = sanitize_text(request.args.get("from", ""), 40)
     f_to = sanitize_text(request.args.get("to", ""), 40)
 
-    def _parse_audit_dt(s):
+    def _parse_audit_dt(s, end=False):
+        """Parse an IST wall-clock filter value to a UTC datetime (UsageLog.timestamp
+        is stored in UTC). `end=True` returns an EXCLUSIVE upper bound: +1 minute for
+        minute-precision inputs, +1 day for date-only inputs (whole end day included)."""
         for fmt in ("%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
             try:
-                return datetime.strptime(s, fmt)
+                dt = datetime.strptime(s, fmt)
             except ValueError:
                 continue
+            if end:
+                dt += timedelta(days=1) if fmt == "%Y-%m-%d" else timedelta(minutes=1)
+            return dt - timedelta(hours=5, minutes=30)
         return None
 
     q = UsageLog.query
@@ -7044,11 +7055,11 @@ def audit_logs():
     if f_ack:
         q = q.filter(UsageLog.ack_no.ilike(f"%{f_ack}%"))
     _dt_from = _parse_audit_dt(f_from) if f_from else None
-    _dt_to = _parse_audit_dt(f_to) if f_to else None
+    _dt_to = _parse_audit_dt(f_to, end=True) if f_to else None
     if _dt_from:
         q = q.filter(UsageLog.timestamp >= _dt_from)
     if _dt_to:
-        q = q.filter(UsageLog.timestamp <= _dt_to)
+        q = q.filter(UsageLog.timestamp < _dt_to)
     total = q.count()
     logs = q.order_by(UsageLog.timestamp.desc()).offset((page - 1) * AUDIT_PAGE_SIZE).limit(AUDIT_PAGE_SIZE).all()
     pages = max((total + AUDIT_PAGE_SIZE - 1) // AUDIT_PAGE_SIZE, 1)

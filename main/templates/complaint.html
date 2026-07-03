@@ -48,7 +48,7 @@
             <button class="btn btn-secondary btn-sm" type="submit">Set</button>
           </form>
         </td>
-        <td class="truncate">{{ c.file_name }}</td>
+        <td class="truncate" title="{{ c.file_name }}">{{ c.file_name }}</td>
         <td>{{ c.assigned_to }}</td>
         <td>{{ c.upload_time | ist('%d/%m/%Y %H:%M') or '—' }}</td>
         <td>
