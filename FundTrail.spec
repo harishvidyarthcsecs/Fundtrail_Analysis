@@ -14,7 +14,7 @@ datas = [
     ('main/templates', 'templates'),
     ('main/static', 'static'),
     ('main/migrations', 'migrations'),
-    ('main/IFSC_CODES.pkl', '.'),
+    ('main/IFSC_CODES.pkl.gz', '.'),  # gzipped (9.9 MB vs 37.6 MB plain) — ifsc_utils prefers .gz
     ('main/letter_template_suspect_accounts.docx', '.'),
     ('main/letter_template_victim_account.docx', '.'),
 ]

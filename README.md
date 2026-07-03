@@ -240,3 +240,6 @@ Enable CodeFactor via GitHub Marketplace (one-click app install).
 More: [`docs/HOW_IT_WORKS.md`](docs/HOW_IT_WORKS.md) (workflow & mental model) ·
 [`docs/PROJECT_BRIEFING.md`](docs/PROJECT_BRIEFING.md) (architecture, security, plan) ·
 [`docs/SECURITY_FINDINGS.md`](docs/SECURITY_FINDINGS.md).
+
+---
+App icon: [Money icons created by Freepik — Flaticon](https://www.flaticon.com/free-icon/money_3146459) (free license with attribution).

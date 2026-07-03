@@ -4,6 +4,7 @@ Source priority: IFSC_CODES.pkl (a ready {IFSC: row} dict) -> .json cache -> .xl
 Loaded once and memoised, so per-lookup cost is a dict access.
 """
 
+import gzip
 import os
 import sys
 import json
@@ -13,14 +14,15 @@ import pandas as pd
 from functools import lru_cache
 
 # Candidate directories, then the dataset paths in each (pickle preferred).
+# Gzipped pickle first: same dict, ~4x smaller on disk / in the exe bundle.
 _BASE = getattr(sys, "_MEIPASS", os.path.dirname(__file__))
 _DIRS = [_BASE, "", "uploads", "instance"]
-PKL_PATHS = [os.path.join(d, "IFSC_CODES.pkl") for d in _DIRS]
+PKL_PATHS = [os.path.join(d, n) for d in _DIRS for n in ("IFSC_CODES.pkl.gz", "IFSC_CODES.pkl")]
 POSSIBLE_PATHS = [os.path.join(d, "IFSC_CODES.xlsx") for d in _DIRS]
 
 
 def _load_ifsc_from_pickle():
-    """First valid {IFSC: row} pickle, else None.
+    """First valid {IFSC: row} pickle (gzipped or plain), else None.
 
     Dataset: 182,295 records, built 2026-07-02 from razorpay/ifsc v2.0.59
     (https://github.com/razorpay/ifsc/releases/tag/v2.0.59).
@@ -29,7 +31,8 @@ def _load_ifsc_from_pickle():
     for p in PKL_PATHS:
         if os.path.exists(p):
             try:
-                with open(p, "rb") as f:
+                opener = gzip.open if p.endswith(".gz") else open
+                with opener(p, "rb") as f:
                     table = pickle.load(f)
                 if isinstance(table, dict) and table:
                     return table
