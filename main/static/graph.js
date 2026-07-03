@@ -1,6 +1,8 @@
 // Fetching Branch data from IFSC Code. calling Razorpay IFSC API
 const branchCache = new Map();
 const branchPhoneCache = new Map();
+const branchStateCache = new Map();
+const branchDistrictCache = new Map();
 const isViewer = globalThis.window === undefined ? false : Boolean(globalThis.isViewerRole);
 // escapeHtml is loaded from graph-helpers.js
 function showToast(message, category = 'info') {
@@ -44,23 +46,43 @@ async function fetchBranchInfo(ifsc) {
   if (!ifsc) return { BRANCH: 'Unknown' };
   const key = String(ifsc).toUpperCase();
   if (branchCache.has(key)) {
-    return { BRANCH: branchCache.get(key), PHONE: branchPhoneCache.get(key) || '' };
+    return {
+      BRANCH: branchCache.get(key),
+      PHONE: branchPhoneCache.get(key) || '',
+      STATE: branchStateCache.get(key) || 'Unknown',
+      DISTRICT: branchDistrictCache.get(key) || ''
+    };
   }
   let branch = '';
   let phone = '';
+  let state = '';
+  let district = '';
   try {
     const res = await fetch(`/ifsc_info/${encodeURIComponent(key)}`);
     if (res.ok) {
       const data = await res.json();
       branch = data?.BRANCH || data?.Branch || data?.BRANCH_NAME || data['Branch Name'] || data?.BranchName || '';
       phone = data?.PHONE || data?.Phone || data?.Contact || data?.Telephone || data['Phone No'] || data['Contact Number'] || data['PhoneNumber'] || '';
+      state = data?.STATE || data?.State || data?.STATE_NAME || data?.state || '';
+      district = data?.CITY2 || data?.City2 || data?.city2 || data?.DISTRICT || data?.District || data?.DISTRICT_NAME || data?.district || '';
     }
   } catch (_) { }
-  const finalBranch = branch && String(branch).trim() ? String(branch).trim() : 'Unknown';
+  // Virtual UPI / merchant routing IFSCs (e.g. YESB0YBLUPI, YESB0PTMUPI, INDB0MERCHA)
+  // have no physical branch in the RBI registry — label them instead of "Unknown".
+  function isVirtualUpiIfsc(code) {
+    if (!code) return false;
+    const upper = String(code).toUpperCase();
+    return upper.includes('UPI') || upper.includes('MERCH') || upper === 'NAN';
+  }
+  const finalBranch = branch && String(branch).trim() ? String(branch).trim() : (isVirtualUpiIfsc(key) ? 'Virtual UPI / Merchant' : 'Unknown');
   const finalPhone = phone || '';
+  const finalState = state && String(state).trim() ? String(state).trim() : (isVirtualUpiIfsc(key) ? 'UPI / Merchant Node' : 'Unknown');
+  const finalDistrict = district && String(district).trim() ? String(district).trim() : '';
   branchCache.set(key, finalBranch);
   branchPhoneCache.set(key, finalPhone);
-  return { BRANCH: finalBranch, PHONE: finalPhone };
+  branchStateCache.set(key, finalState);
+  branchDistrictCache.set(key, finalDistrict);
+  return { BRANCH: finalBranch, PHONE: finalPhone, STATE: finalState, DISTRICT: finalDistrict };
 }
 
 async function populateBranchNames(root) {
@@ -333,6 +355,28 @@ function findRepeatedAccounts() {
   const overlay = document.getElementById('repeatModalOverlay');
   if (tbody) {
     tbody.innerHTML = '';
+
+    // Full-hierarchy traversal: unlike .descendants(), this also walks collapsed
+    // (_children) and isolated-path (_original_children) branches so every
+    // occurrence of the account is found for location resolution.
+    function findNodesInFullHierarchy(node, accountNumber) {
+      const matches = [];
+      const target = String(accountNumber).trim();
+      function traverse(n) {
+        if (!n) return;
+        const name = n.data?.name ? String(n.data.name).trim() : '';
+        if (name === target) {
+          matches.push(n);
+        }
+        if (n.children) n.children.forEach(traverse);
+        if (n._children) n._children.forEach(traverse);
+        if (n._original_children) n._original_children.forEach(traverse);
+      }
+      traverse(node);
+      return matches;
+    }
+
+    const rowElements = [];
     rows.forEach((r, i) => {
       const tr = document.createElement('tr');
       tr.innerHTML =
@@ -341,6 +385,8 @@ function findRepeatedAccounts() {
         `<td style="padding:6px 10px;">${escapeHtml(r.banks.join(', ') || '—')}</td>` +
         `<td style="padding:6px 10px;text-align:center;">${r.count}</td>` +
         `<td style="padding:6px 10px;">${escapeHtml(r.layers.join(', ') || '—')}</td>` +
+        `<td class="repeat-location-cell" style="padding:6px 10px;color:#94a3b8;font-style:italic;">Loading...</td>` +
+        `<td class="repeat-cases-cell" style="padding:6px 10px;color:#94a3b8;font-style:italic;">Checking...</td>` +
         `<td style="padding:6px 10px;"></td>`;
       const btn = document.createElement('button');
       btn.textContent = 'Locate';
@@ -349,6 +395,61 @@ function findRepeatedAccounts() {
       btn.onclick = () => locateRepeatedAccount(r.account);
       tr.lastElementChild.appendChild(btn);
       tbody.appendChild(tr);
+      rowElements.push({
+        rowData: r,
+        cell: tr.querySelector('.repeat-location-cell'),
+        casesCell: tr.querySelector('.repeat-cases-cell')
+      });
+    });
+
+    // Resolve locations and cross-case matches in the background
+    rowElements.forEach(async ({ rowData, cell, casesCell }) => {
+      const matchingNodes = findNodesInFullHierarchy(currentRoot, rowData.account);
+      const locations = [];
+      for (const n of matchingNodes) {
+        const ifsc = n.data.ifsc;
+        if (!ifsc) continue;
+        const info = await fetchBranchInfo(ifsc);
+        const state = info?.STATE || 'Unknown';
+        const district = info?.DISTRICT || '';
+        let locStr = state;
+        if (state.toLowerCase().includes('Sample State') || state.toLowerCase().includes('Sample State')) {
+          locStr = district && district.trim() ? `Sample State (${district.trim()})` : 'Sample State';
+        }
+        if (locStr && !locations.includes(locStr)) {
+          locations.push(locStr);
+        }
+      }
+      // Hide "Unknown" whenever at least one real location resolved
+      let filteredLocations = locations.filter(loc => loc !== 'Unknown');
+      if (filteredLocations.length === 0 && locations.includes('Unknown')) {
+        filteredLocations = ['Unknown'];
+      }
+      if (cell) {
+        cell.textContent = filteredLocations.join(', ') || '—';
+        cell.style.color = '';
+        cell.style.fontStyle = '';
+      }
+
+      let otherCasesText = 'None';
+      try {
+        const res = await fetch(`/account_cases/${encodeURIComponent(rowData.account)}`);
+        if (res.ok) {
+          const data = await res.json();
+          const otherAcks = (data?.ack_nos || []).filter(ack => String(ack).trim() !== String(ackNo).trim());
+          if (otherAcks.length > 0) {
+            otherCasesText = otherAcks.join(', ');
+          }
+        }
+      } catch (err) {
+        console.error('Error fetching other cases:', err);
+      }
+      if (casesCell) {
+        casesCell.textContent = otherCasesText;
+        casesCell.style.color = otherCasesText === 'None' ? '#94a3b8' : '#ef4444';
+        casesCell.style.fontWeight = otherCasesText === 'None' ? 'normal' : 'bold';
+        casesCell.style.fontStyle = '';
+      }
     });
   }
   if (empty) empty.style.display = rows.length ? 'none' : 'block';

@@ -72,7 +72,9 @@ function computeRepeatedAccounts(root) {
     const node = stack.pop();
     if (!node) continue;
     const name = node.data?.name ? String(node.data.name).trim() : '';
-    if (name && name !== 'N/A' && name.toUpperCase() !== 'NA') {
+    // Skip D3 grouping/summary nodes (e.g. "+ 201 successful transfers (no hold)")
+    const isSummary = node.data?.is_summary_node || (name.startsWith('+') && name.includes('transfers'));
+    if (name && name !== 'N/A' && name.toUpperCase() !== 'NA' && !isSummary) {
       counts.set(name, (counts.get(name) || 0) + 1);
     }
     if (node.children) for (const k of node.children) stack.push(k);
@@ -95,7 +97,9 @@ function computeRepeatedAccountDetails(root) {
     if (!node) continue;
     const d = node.data || {};
     const name = d.name ? String(d.name).trim() : '';
-    if (name && name !== 'N/A' && name.toUpperCase() !== 'NA') {
+    // Skip D3 grouping/summary nodes (e.g. "+ 201 successful transfers (no hold)")
+    const isSummary = d.is_summary_node || (name.startsWith('+') && name.includes('transfers'));
+    if (name && name !== 'N/A' && name.toUpperCase() !== 'NA' && !isSummary) {
       let e = map.get(name);
       if (!e) { e = { count: 0, layers: new Set(), banks: new Set() }; map.set(name, e); }
       e.count += 1;

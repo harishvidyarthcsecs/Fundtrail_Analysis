@@ -909,6 +909,25 @@ def ifsc_info(ifsc):
         return jsonify({}), 500
 
 
+@app.route("/account_cases/<account>", methods=["GET"])
+@login_required
+def account_cases(account):
+    """All distinct case ack numbers where this account appears (cross-case mule check)."""
+    try:
+        account = account.strip()
+        rows = (
+            db.session.query(Transaction.ack_no)
+            .filter((Transaction.from_account == account) | (Transaction.to_account == account))
+            .distinct()
+            .all()
+        )
+        ack_nos = [r.ack_no for r in rows if r.ack_no]
+        return jsonify({"ack_nos": ack_nos})
+    except Exception as e:
+        logger.exception(f"Error fetching cases for account {account}: {e}")
+        return jsonify({"ack_nos": []}), 500
+
+
 login_manager = LoginManager()
 login_manager.init_app(app)
 login_manager.login_view = "login"  # redirect to this route if not logged in
