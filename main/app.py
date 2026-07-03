@@ -1682,6 +1682,25 @@ def backfill_state_city():
                        sorted(_UNRECOGNISED_STATES))
 
 
+def _run_startup_backfills():
+    """Heavy idempotent self-heal work, moved OFF the import path: loading the
+    182k-record IFSC pickle + scanning every transaction froze the exe (blank
+    'Not Responding' window) before the splash could even appear."""
+    with app.app_context():
+        try:
+            from ifsc_utils import load_ifsc_table
+
+            load_ifsc_table()  # pre-warm so the first graph/analytics request is fast
+        except Exception as e:
+            logger.exception(f"IFSC table pre-warm failed: {e}")
+        try:
+            ensure_mrm_backfill()
+            backfill_state_city()
+        except Exception as e:
+            db.session.rollback()
+            logger.exception(f"Startup backfill failed: {e}")
+
+
 with app.app_context():
     ensure_transaction_columns()
     ensure_user_columns()
@@ -1689,8 +1708,7 @@ with app.app_context():
     ensure_poh_refund_columns()
     ensure_usage_log_table()
     if not app.config.get("TESTING") and os.environ.get("RUN_BACKFILL", "1") == "1":
-        ensure_mrm_backfill()
-        backfill_state_city()
+        _threading.Thread(target=_run_startup_backfills, name="startup-backfill", daemon=True).start()
 
 
 VIEW_ONLY_ROLES = set()  # Viewer (read-only) role removed — only Admin & Investigative Officer
@@ -5548,10 +5566,7 @@ def analytics_geo_breakdowns(ack_subq, all_cases=False):
     }
 
 
-@app.route("/view_analytics", methods=["GET"])
-@login_required
-@admin_required
-def view_analytics():
+def _view_analytics_impl():
     try:
         log_usage("view_analytics")
     except Exception as e:
@@ -5584,23 +5599,46 @@ def view_analytics():
     active_officers = db.session.query(func.count(func.distinct(UploadedFile.uploader))).scalar() or 0
 
     # ── Per-file breakdown (all important numbers) ────────────────────
+    # Two grouped queries instead of loading every Transaction object per file
+    # (the old N+1 loop materialised the whole table and froze the exe).
     files = UploadedFile.query.options(defer(UploadedFile.data)).order_by(UploadedFile.upload_time.desc()).all()
+    _file_agg = {
+        uid: (int(cnt or 0), int(acks or 0), float(amt or 0), float(damt or 0))
+        for uid, cnt, acks, amt, damt in db.session.query(
+            Transaction.upload_id,
+            func.count(Transaction.id),
+            func.count(func.distinct(func.nullif(Transaction.ack_no, ""))),
+            func.sum(Transaction.amount),
+            func.sum(Transaction.disputed_amount),
+        ).group_by(Transaction.upload_id)
+    }
+    # SQL equivalent of hold_dedup(): one amount per (ack_no, put_on_hold_txn_id) per file
+    _hold_sub = (
+        db.session.query(
+            Transaction.upload_id.label("uid"),
+            func.max(Transaction.put_on_hold_amount).label("amt"),
+        )
+        .filter(Transaction.put_on_hold_txn_id.isnot(None))
+        .group_by(Transaction.upload_id, Transaction.ack_no, Transaction.put_on_hold_txn_id)
+        .subquery()
+    )
+    _hold_agg = {
+        uid: (float(amt or 0), int(cnt or 0))
+        for uid, amt, cnt in db.session.query(
+            _hold_sub.c.uid, func.sum(_hold_sub.c.amt), func.count()
+        ).group_by(_hold_sub.c.uid)
+    }
     file_rows = []
     for f in files:
-        txns = Transaction.query.filter_by(upload_id=f.id).all()
-        ack_nos = list({t.ack_no for t in txns if t.ack_no})
-        fa = sum(t.amount or 0 for t in txns)
-        fd = sum(t.disputed_amount or 0 for t in txns)
-        _fholds = hold_dedup(txns)
-        fh = sum(_fholds.values())
-        fhc = len(_fholds)
+        cnt, acks, fa, fd = _file_agg.get(f.id, (0, 0, 0.0, 0.0))
+        fh, fhc = _hold_agg.get(f.id, (0.0, 0))
         file_rows.append(
             {
                 "filename": f.filename,
                 "uploader": f.uploader or "—",
                 "upload_time": (to_ist(f.upload_time).strftime(DATETIME_DISPLAY_FORMAT) if f.upload_time else "—"),
-                "txn_count": len(txns),
-                "ack_count": len(ack_nos),
+                "txn_count": cnt,
+                "ack_count": acks,
                 "total_amt": fa,
                 "disputed_amt": fd,
                 "hold_amt": fh,
@@ -5723,6 +5761,20 @@ def view_analytics():
         state_dist=state_dist,
         officer_stats=officer_stats,
     )
+
+
+@app.route("/view_analytics", methods=["GET"])
+@login_required
+@admin_required
+def view_analytics():
+    # Guarded so an analytics failure shows a flash instead of a dead 500 page
+    # (in the desktop exe an unhandled error here looked like the app crashing).
+    try:
+        return _view_analytics_impl()
+    except Exception as e:
+        logger.exception(f"view_analytics failed: {e}")
+        flash("Analytics could not be loaded. Please try again.", "error")
+        return redirect(url_for("role_home"))
 
 
 @app.route("/download_logs", methods=["GET"])
@@ -6465,9 +6517,7 @@ def _top_ifsc(my_txns):
     return [(i, v["bank"], v["cnt"]) for i, v in top]
 
 
-@app.route("/my_analytics", methods=["GET"])
-@login_required
-def my_analytics():
+def _my_analytics_impl():
     """Analytics filtered to the logged-in officer's own uploads only."""
     me = session.get("username")
     try:
@@ -6520,6 +6570,19 @@ def my_analytics():
         breakdowns=breakdowns,
         **_my_kpis(my_txns),
     )
+
+
+@app.route("/my_analytics", methods=["GET"])
+@login_required
+def my_analytics():
+    # Guarded so an analytics failure shows a flash instead of a dead 500 page
+    # (in the desktop exe an unhandled error here looked like the app crashing).
+    try:
+        return _my_analytics_impl()
+    except Exception as e:
+        logger.exception(f"my_analytics failed: {e}")
+        flash("Analytics could not be loaded. Please try again.", "error")
+        return redirect(url_for("role_home"))
 
 
 # ═════════════════════════════════════════════════════════════════
