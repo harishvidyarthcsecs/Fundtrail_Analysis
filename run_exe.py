@@ -103,8 +103,46 @@ if not os.environ.get("SECRET_KEY"):
 
 os.environ.setdefault("SESSION_COOKIE_INSECURE", "true")
 os.environ.setdefault("PORT", str(_PORT))
+# TEMPORARY developer error mode: error pages + crash dialogs show the exact
+# exception (type, message, traceback). Flip to "0" for the officer release, or
+# control per-machine with a DEBUG_ERRORS.txt file in the FundTrail data folder.
+os.environ.setdefault("FUNDTRAIL_DEBUG_ERRORS", "1")
 
-import app as _app  # noqa: E402  builds the Flask app + seeds the DB at import time
+_CRASH_LOG = os.path.join(_DATA_DIR, "crash.log")
+
+
+def _report_crash(context, exc):
+    """Fatal/background error -> full traceback appended to crash.log + a dialog
+    that names the EXACT reason (exception type, message, failing file:line),
+    never a generic 'something went wrong'."""
+    import traceback
+    from datetime import datetime
+
+    tb_text = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+    try:
+        with open(_CRASH_LOG, "a", encoding="utf-8") as fh:
+            fh.write(f"\n===== {datetime.now():%Y-%m-%d %H:%M:%S} — {context} =====\n{tb_text}")
+    except OSError:
+        pass
+    frames = traceback.extract_tb(exc.__traceback__)
+    where = f"\nat {frames[-1].filename}:{frames[-1].lineno} in {frames[-1].name}()" if frames else ""
+    _msgbox(
+        f"{context}\n\n{type(exc).__name__}: {exc}{where}\n\nFull details: {_CRASH_LOG}",
+        "FundTrail — error",
+    )
+
+
+try:
+    import app as _app  # noqa: E402  builds the Flask app + seeds the DB at import time
+except Exception as _exc:  # noqa: BLE001 — anything fatal here must be explained, not silent
+    _report_crash("FundTrail failed to start (error while loading the application)", _exc)
+    sys.exit(1)
+
+# Background threads (Flask/waitress server, startup backfill) died silently before;
+# surface their real reason too.
+threading.excepthook = lambda args: _report_crash(
+    f"Background task '{args.thread.name if args.thread else '?'}' failed", args.exc_value
+)
 
 
 def _parse_credentials(body):
@@ -348,7 +386,8 @@ if __name__ == "__main__":
             js_api=_SaveApi(),
         )
         webview.start()
-    except Exception:
+    except Exception as _wexc:
+        _report_crash("Native window failed — opening in the browser instead", _wexc)
         try:
             webbrowser.open(_URL)
         except Exception:

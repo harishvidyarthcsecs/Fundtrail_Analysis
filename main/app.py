@@ -124,6 +124,7 @@ except ImportError:  # pragma: no cover
     qrcode = None
 import logging
 import sys
+import traceback
 from decimal import Decimal, InvalidOperation
 from logging.handlers import RotatingFileHandler
 
@@ -286,6 +287,17 @@ alert_handler.setFormatter(logging.Formatter("%(asctime)s - %(message)s"))
 alert_logger = logging.getLogger("fundtrail.alerts")
 alert_logger.addHandler(alert_handler)
 alert_logger.setLevel(logging.ERROR)
+
+
+def _debug_errors_enabled():
+    """Developer error mode: error pages/flashes show the exact exception instead of
+    a generic line. Toggleable WITHOUT a rebuild: env FUNDTRAIL_DEBUG_ERRORS=1
+    (run_exe defaults it on during the testing phase) OR a DEBUG_ERRORS.txt marker
+    file in the FundTrail data folder. Full tracebacks go to app.log either way."""
+    if os.environ.get("FUNDTRAIL_DEBUG_ERRORS", "") == "1":
+        return True
+    data_dir = os.environ.get("FUNDTRAIL_DATA_DIR", "")
+    return bool(data_dir) and os.path.exists(os.path.join(data_dir, "DEBUG_ERRORS.txt"))
 
 
 # ---------------------------------------------------------------------------
@@ -5777,7 +5789,10 @@ def view_analytics():
         return _view_analytics_impl()
     except Exception as e:
         logger.exception(f"view_analytics failed: {e}")
-        flash("Analytics could not be loaded. Please try again.", "error")
+        if _debug_errors_enabled():
+            flash(f"Analytics could not be loaded — {type(e).__name__}: {e}", "error")
+        else:
+            flash("Analytics could not be loaded. Please try again.", "error")
         return redirect(url_for("role_home"))
 
 
@@ -6120,6 +6135,15 @@ def internal_error(error):
         )
     except Exception:
         pass
+    if _debug_errors_enabled():
+        orig = getattr(error, "original_exception", None) or error
+        return render_template(
+            "errors/500.html",
+            detail=f"{type(orig).__name__}: {orig}",
+            where=f"{request.method} {request.path} (rid={getattr(g, 'request_id', '-')})",
+            trace=traceback.format_exc(),
+            log_path=log_file_path,
+        ), 500
     return render_template("errors/500.html"), 500
 
 
@@ -6585,7 +6609,10 @@ def my_analytics():
         return _my_analytics_impl()
     except Exception as e:
         logger.exception(f"my_analytics failed: {e}")
-        flash("Analytics could not be loaded. Please try again.", "error")
+        if _debug_errors_enabled():
+            flash(f"Analytics could not be loaded — {type(e).__name__}: {e}", "error")
+        else:
+            flash("Analytics could not be loaded. Please try again.", "error")
         return redirect(url_for("role_home"))
 
 
