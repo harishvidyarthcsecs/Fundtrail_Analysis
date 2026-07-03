@@ -5478,7 +5478,7 @@ def analytics_geo_breakdowns(ack_subq, all_cases=False):
                 func.max(Transaction.state), func.max(Transaction.city),
                 func.count(func.distinct(Transaction.ack_no)).label("ncases"),
                 func.sum(Transaction.amount),
-            ).filter(Transaction.account_number.isnot(None), Transaction.account_number != "", _TN_ONLY())
+            ).filter(Transaction.account_number.isnot(None), Transaction.account_number != "")
             .group_by(Transaction.account_number)
             .having(func.count(func.distinct(Transaction.ack_no)) > 1)
             .order_by(desc("ncases"))
@@ -5503,9 +5503,13 @@ def analytics_geo_breakdowns(ack_subq, all_cases=False):
         ({"state": k, "mule_accounts": v} for k, v in rep_by_state.items()),
         key=lambda x: -x["mule_accounts"],
     )
-    # Fix: Issue 7d — district-level repeated grouping (same style as repeated_by_state)
+    # Fix: Issue 7d — district-level repeated grouping (same style as repeated_by_state).
+    # Sample State districts only (user ask): other states appear as totals in
+    # repeated_by_state, not district-by-district.
     rep_by_district = {}
     for r in repeated:
+        if (r["state"] or "").upper().replace(" ", "") != "Sample State":
+            continue
         _key = (r["state"], r["district"])
         rep_by_district[_key] = rep_by_district.get(_key, 0) + 1
     repeated_by_district = sorted(
