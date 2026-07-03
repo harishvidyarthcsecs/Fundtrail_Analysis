@@ -215,11 +215,21 @@ def _show_initial_credentials():
 
 def _run_server():
     try:
-        # Fix: Issue 9b — threaded=True: the single-threaded dev server serializes
-        # requests, so one slow request froze every other page inside the exe.
-        # use_reloader MUST stay False (the forked reloader breaks pywebview) and
-        # debug MUST stay False in the frozen build.
-        _app.app.run(host="127.0.0.1", port=_PORT, debug=False, use_reloader=False, threaded=True)
+        try:
+            # Production WSGI server: bounded thread pool + fast static serving.
+            # The werkzeug dev server (thread-per-request) stalled under the burst
+            # of parallel /ifsc_info//account_cases fetches WebView2 fires on the
+            # graph/analytics pages — the visible "Not Responding" freezes.
+            from waitress import serve
+
+            serve(_app.app, host="127.0.0.1", port=_PORT, threads=8,
+                  connection_limit=200, channel_timeout=120, ident=None)
+        except ImportError:
+            # Fix: Issue 9b — threaded=True: the single-threaded dev server serializes
+            # requests, so one slow request froze every other page inside the exe.
+            # use_reloader MUST stay False (the forked reloader breaks pywebview) and
+            # debug MUST stay False in the frozen build.
+            _app.app.run(host="127.0.0.1", port=_PORT, debug=False, use_reloader=False, threaded=True)
     except OSError as exc:
         _msgbox(f"FundTrail could not start on port {_PORT}.\nIt may already be running.\n\n{exc}",
                 "FundTrail — startup error")

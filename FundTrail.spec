@@ -47,6 +47,7 @@ for _pkg in (
     'flask_sqlalchemy', 'flask_login', 'flask_wtf', 'flask_limiter',
     'flask_migrate', 'flask_compress', 'pyotp', 'qrcode', 'PIL', 'sqlalchemy',
     'webview',  # pywebview — standalone desktop window for the .exe
+    'waitress',  # production WSGI server used by run_exe._run_server
 ):
     try:
         hiddenimports += collect_submodules(_pkg)

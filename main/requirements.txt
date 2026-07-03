@@ -32,3 +32,4 @@ reportlab==4.5.1
 python-docx==1.2.0
 xlrd==2.0.1
 
+waitress==3.0.2
