@@ -124,11 +124,7 @@ def _parse_credentials(body):
 
 def _show_initial_credentials():
     """Show the first-login credentials while they exist. The file is removed when the
-    user changes their password (app.py), so this stops appearing after first login.
-
-    Fix: Issue 8 — MessageBoxW text cannot be selected/copied, so officers had to
-    retype a random password by hand. Use a tkinter dialog with readonly (still
-    selectable) Entry fields and a Copy button; keep the old msgbox as a fallback."""
+    user changes their password (app.py), so this stops appearing after first login."""
     cred_file = os.path.join(_DATA_DIR, "INITIAL_CREDENTIALS.txt")
     if not os.path.exists(cred_file):
         return
@@ -137,78 +133,6 @@ def _show_initial_credentials():
             body = f.read().strip()
     except OSError:
         return
-
-    try:
-        import tkinter as tk
-
-        username, password = _parse_credentials(body)
-
-        root = tk.Tk()
-        root.title("FundTrail — First-Run Credentials")
-        root.resizable(False, False)
-        root.attributes("-topmost", True)
-        frame = tk.Frame(root, padx=18, pady=14)
-        frame.pack(fill="both", expand=True)
-
-        tk.Label(frame, text="First-run login credentials", font=("Segoe UI", 12, "bold")).grid(
-            row=0, column=0, columnspan=3, sticky="w", pady=(0, 8)
-        )
-
-        def _readonly_row(r, label, value):
-            tk.Label(frame, text=label, font=("Segoe UI", 10)).grid(row=r, column=0, sticky="w", pady=3)
-            var = tk.StringVar(value=value)
-            ent = tk.Entry(frame, textvariable=var, width=34, font=("Consolas", 10),
-                           state="readonly", readonlybackground="white",
-                           selectbackground="#2451d6", selectforeground="white")
-            ent.grid(row=r, column=1, sticky="we", padx=(8, 8), pady=3)
-            return ent
-
-        if username and password:
-            _readonly_row(1, "Username", username)
-            _readonly_row(2, "Password", password)
-
-            feedback = tk.Label(frame, text="", fg="#047857", font=("Segoe UI", 9))
-            feedback.grid(row=3, column=1, sticky="w", padx=(8, 0))
-
-            def _copy_password():
-                root.clipboard_clear()
-                root.clipboard_append(password)
-                feedback.config(text="Copied")
-                root.after(2000, lambda: feedback.config(text=""))
-
-            tk.Button(frame, text="Copy password", command=_copy_password).grid(
-                row=2, column=2, sticky="w", pady=3
-            )
-        else:
-            # Unexpected file format: show the raw text, still selectable/copyable.
-            txt = tk.Text(frame, width=46, height=6, font=("Consolas", 10))
-            txt.insert("1.0", body)
-            txt.configure(state="disabled")
-            txt.grid(row=1, column=0, columnspan=3, pady=3)
-
-        def _open_location():
-            try:
-                if os.name == "nt":
-                    os.startfile(_DATA_DIR)
-            except OSError:
-                pass
-
-        tk.Button(frame, text="Open credentials file location", command=_open_location).grid(
-            row=4, column=0, columnspan=2, sticky="w", pady=(10, 0)
-        )
-        tk.Label(frame, text="Change your password immediately after first login.",
-                 font=("Segoe UI", 10, "bold"), fg="#b91c1c").grid(
-            row=5, column=0, columnspan=3, sticky="w", pady=(10, 0)
-        )
-        tk.Button(frame, text="OK", width=12, command=root.destroy).grid(
-            row=6, column=0, columnspan=3, pady=(12, 0)
-        )
-
-        root.eval("tk::PlaceWindow . center")
-        root.mainloop()
-        return
-    except Exception:
-        pass  # tkinter unavailable/broken -> last-resort native msgbox below
 
     _msgbox(body, "FundTrail — first-login credentials (change them on first login)")
 
@@ -269,45 +193,7 @@ def _wait_for_server(timeout=45.0):
     return False
 
 
-def _startup_splash():
-    """Fix: Issue 9i — on low-end machines Flask + the 182k-record IFSC pickle take
-    several seconds to come up, during which the exe shows nothing and looks frozen.
-    Show a tiny tkinter splash immediately, destroy it once the server responds."""
-    try:
-        import tkinter as tk
 
-        splash = tk.Tk()
-        splash.overrideredirect(True)
-        splash.attributes("-topmost", True)
-        w, h = 340, 110
-        sw, sh = splash.winfo_screenwidth(), splash.winfo_screenheight()
-        splash.geometry(f"{w}x{h}+{(sw - w) // 2}+{(sh - h) // 2}")
-        frame = tk.Frame(splash, bg="#0a2e63", padx=2, pady=2)
-        frame.pack(fill="both", expand=True)
-        inner = tk.Frame(frame, bg="white")
-        inner.pack(fill="both", expand=True)
-        tk.Label(inner, text="FundTrail", bg="white", fg="#0a2e63",
-                 font=("Segoe UI", 14, "bold")).pack(pady=(18, 2))
-        tk.Label(inner, text="Starting, please wait…", bg="white", fg="#475569",
-                 font=("Segoe UI", 10)).pack()
-
-        done = threading.Event()
-
-        def _poll():
-            if done.is_set():
-                splash.destroy()
-            else:
-                splash.after(150, _poll)
-
-        def _waiter():
-            _wait_for_server()
-            done.set()
-
-        threading.Thread(target=_waiter, daemon=True).start()
-        splash.after(150, _poll)
-        splash.mainloop()
-    except Exception:
-        _wait_for_server()  # no tkinter: just wait quietly
 
 
 if __name__ == "__main__":
@@ -316,7 +202,7 @@ if __name__ == "__main__":
     # Splash while Flask warms up (also replaces the old fixed 1.5 s sleep),
     # then the copyable credentials dialog — both on the main thread, before
     # pywebview takes it over (pywebview MUST own the main thread on Windows).
-    _startup_splash()
+    _wait_for_server()
     _show_initial_credentials()
     try:
         import webview  # pywebview — native standalone window
