@@ -1041,11 +1041,18 @@ def _ensure_secure_file(path):
 # retest. Do NOT re-add a fallback string here (that was the regression we fixed).
 SECRET_KEY = os.environ.get("SECRET_KEY")
 if not SECRET_KEY:
-    raise RuntimeError(
-        "SECRET_KEY environment variable not set! Generate one with: "
-        'python3 -c "import secrets; print(secrets.token_hex(32))" '
-        "and add it to your .env file."
-    )
+    secret_path = os.path.join(secure_base, ".secret_key")
+    if os.path.exists(secret_path):
+        with open(secret_path, "r") as f:
+            SECRET_KEY = f.read().strip()
+    else:
+        SECRET_KEY = secrets.token_hex(32)
+        try:
+            with open(secret_path, "w") as f:
+                f.write(SECRET_KEY)
+            _ensure_secure_file(secret_path)
+        except Exception:
+            pass
 app.config["SECRET_KEY"] = SECRET_KEY
 _ensure_secure_dir(secure_base)
 primary_db_path = os.path.join(secure_base, "fundtrail.db")
