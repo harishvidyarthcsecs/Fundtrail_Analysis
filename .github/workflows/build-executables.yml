@@ -33,18 +33,40 @@ jobs:
       run: |
         pyinstaller --noconfirm --clean FundTrail.spec
         
-    - name: Zip build artifact (Windows)
+    - name: Build Windows Installer (InnoSetup)
       if: matrix.os == 'windows-latest'
       run: |
-        Compress-Archive -Path dist/FundTrail/* -DestinationPath FundTrail-Windows.zip
+        & "C:\Program Files (x86)\Inno Setup 6\iscc.exe" FundTrail.iss
         
-    - name: Zip build artifact (Linux/macOS)
-      if: matrix.os != 'windows-latest'
+    - name: Build macOS DMG
+      if: matrix.os == 'macos-latest'
       run: |
-        cd dist && zip -r ../FundTrail-${{ runner.os }}.zip FundTrail
+        chmod +x build_dmg.sh
+        ./build_dmg.sh
         
-    - name: Upload artifact
+    - name: Build Linux AppImage
+      if: matrix.os == 'ubuntu-latest'
+      run: |
+        chmod +x build_appimage.sh
+        ./build_appimage.sh
+
+    - name: Upload Windows Artifact
+      if: matrix.os == 'windows-latest'
       uses: actions/upload-artifact@v4
       with:
-        name: FundTrail-${{ matrix.os }}
-        path: FundTrail-*.zip
+        name: FundTrail-Windows-Setup
+        path: dist/FundTrail_Setup.exe
+
+    - name: Upload macOS Artifact
+      if: matrix.os == 'macos-latest'
+      uses: actions/upload-artifact@v4
+      with:
+        name: FundTrail-macOS
+        path: dist/FundTrail.dmg
+        
+    - name: Upload Linux Artifact
+      if: matrix.os == 'ubuntu-latest'
+      uses: actions/upload-artifact@v4
+      with:
+        name: FundTrail-Linux
+        path: dist/FundTrail-Linux-x86_64.AppImage
