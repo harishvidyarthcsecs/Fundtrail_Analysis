@@ -5,7 +5,7 @@
   <meta charset="UTF-8">
   <title>Fund Flow Graph</title>
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='img/fundtrail_icon.png') }}?v=1.0">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/design-system.css') }}?v=2.0">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/design-system.css') }}?v=2.2">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   <script nonce="{{ csp_nonce }}">
     (function () {
@@ -22,7 +22,7 @@
   <script src="{{ url_for('static', filename='pdfmake.min.js') }}"></script>
   <script src="{{ url_for('static', filename='vfs_fonts.js') }}"></script>
 
-  <style>
+  <style nonce="{{ csp_nonce }}">
     :root {
       --graph-layer-1: #A7F3D0;
       --graph-layer-2: #F97316;
@@ -592,6 +592,15 @@
       border: 1px solid var(--color-border);
       color: var(--color-text-primary);
     }
+    /* Modals are native <dialog>s (Web:S6819) shown/hidden by the overlay, not by
+       open/close(): neutralise the UA dialog styles so flex centring still applies. */
+    dialog.hold-modal {
+      position: static;
+      inset: auto;
+      margin: 0;
+      padding: 0;
+      height: auto;
+    }
 
     .hold-modal-header {
       display: flex;
@@ -950,7 +959,8 @@
     <div class="tooltip"></div>
 
     <!-- Right panel -->
-    <div id="detailsPanel" role="region" aria-live="polite" aria-label="Transaction details">
+    {# Fix: SonarCloud Web:S6819 — native <section> instead of role="region" #}
+    <section id="detailsPanel" aria-live="polite" aria-label="Transaction details">
       <button id="closeDetails">×</button>
       <h2>
         Transaction Details
@@ -980,27 +990,30 @@
 
       <div style="text-align: center; margin-top: 20px; padding-top: 10px; border-top: 1px solid #e5e7eb;">
       </div>
-    </div>
+    </section>
 
     <!-- Left panel -->
-    <div id="leftPanel" role="region" aria-live="polite" aria-label="Special transaction info">
+    {# Fix: SonarCloud Web:S6819 — native <section> instead of role="region" #}
+    <section id="leftPanel" aria-live="polite" aria-label="Special transaction info">
       <button id="closeLeftPanel">×</button>
       <h4>ATM / Cheque / Hold Info</h4>
       <div id="leftContent"></div>
-    </div>
+    </section>
 
     <!-- Statewise Summary Panel -->
-    <div id="summaryPanel" role="region" aria-live="polite" aria-label="Statewise summary">
+    {# Fix: SonarCloud Web:S6819 — native <section> instead of role="region" #}
+    <section id="summaryPanel" aria-live="polite" aria-label="Statewise summary">
       <button id="closeSummary">×</button>
       <h2>Statewise Summary - Ack No: {{ ack_no }}</h2>
       <div id="summaryContent">
         <p>Loading summary...</p>
       </div>
-    </div>
+    </section>
 
     <!-- Repeated Accounts Modal -->
     <div id="repeatModalOverlay" class="hold-modal-overlay" aria-hidden="true">
-      <div class="hold-modal" role="dialog" aria-modal="true" aria-labelledby="repeatModalTitle">
+      {# Fix: SonarCloud Web:S6819 — native <dialog>; overlay + .hold-modal CSS keep visibility/layout #}
+      <dialog class="hold-modal" aria-modal="true" aria-labelledby="repeatModalTitle">
         <div class="hold-modal-header">
           <div class="hold-modal-header-title">
             <h3 id="repeatModalTitle" style="margin:0;">Repeated Accounts</h3>
@@ -1033,12 +1046,13 @@
             No repeated accounts found in this trail.
           </div>
         </div>
-      </div>
+      </dialog>
     </div>
 
     <!-- Put on Hold Modal -->
     <div id="holdModalOverlay" class="hold-modal-overlay" aria-hidden="true">
-      <div class="hold-modal" role="dialog" aria-modal="true" aria-labelledby="holdModalTitle">
+      {# Fix: SonarCloud Web:S6819 — native <dialog> #}
+      <dialog class="hold-modal" aria-modal="true" aria-labelledby="holdModalTitle">
         <div class="hold-modal-header">
           <div class="hold-modal-header-title">
             <h3 id="holdModalTitle" style="margin:0;">Put on Hold Transactions</h3>
@@ -1075,12 +1089,13 @@
             </table>
           </div>
         </div>
-      </div>
+      </dialog>
     </div>
 
     <!-- ATM Modal -->
     <div id="atmModalOverlay" class="hold-modal-overlay" aria-hidden="true" style="display:none;">
-      <div class="hold-modal" role="dialog" aria-modal="true" aria-labelledby="atmModalTitle">
+      {# Fix: SonarCloud Web:S6819 — native <dialog> #}
+      <dialog class="hold-modal" aria-modal="true" aria-labelledby="atmModalTitle">
         <div class="hold-modal-header">
           <div class="hold-modal-header-title">
             <h3 id="atmModalTitle" style="margin:0;">ATM Withdrawals</h3>
@@ -1093,18 +1108,33 @@
           <p id="atmStatusText" style="margin-top:0; color:#050505;">Loading ATM data...</p>
           <div style="overflow:auto; max-height:60vh;">
             <table id="atmTable" class="hold-table">
-              <thead id="atmTableHead"></thead>
+              {# Fix: SonarCloud Web:S5256 — static <th> headers; the loader script
+                 clears and rebuilds this same row before the modal is shown. #}
+              <thead id="atmTableHead">
+                <tr>
+                  <th scope="col">S. No.</th>
+                  <th scope="col">Layer</th>
+                  <th scope="col">Account No</th>
+                  <th scope="col">Transaction ID</th>
+                  <th scope="col">Withdrawal Date &amp; Time</th>
+                  <th scope="col">Withdrawal Amount</th>
+                  <th scope="col">Disputed Amount</th>
+                  <th scope="col">ATM ID</th>
+                  <th scope="col">ATM Location</th>
+                </tr>
+              </thead>
               <tbody id="atmTableBody"></tbody>
             </table>
           </div>
         </div>
-      </div>
+      </dialog>
     </div>
   </div>
 
   <!-- Letter Details Modal -->
   <div id="letterModalOverlay" class="hold-modal-overlay" aria-hidden="true">
-    <div class="hold-modal" role="dialog" aria-modal="true" aria-labelledby="letterModalTitle">
+    {# Fix: SonarCloud Web:S6819 — native <dialog> #}
+    <dialog class="hold-modal" aria-modal="true" aria-labelledby="letterModalTitle">
       <div class="hold-modal-header">
         <div class="hold-modal-header-title">
           <h3 id="letterModalTitle" style="margin:0;">Generate Letter</h3>
@@ -1161,7 +1191,7 @@
           </div>
         </form>
       </div>
-    </div>
+    </dialog>
   </div>
 
   <!-- Scripts -->
@@ -2028,9 +2058,9 @@
   </script>
 
   <!-- D3 already loaded once (vendored) in <head>; no second CDN copy needed. -->
-  <script src="{{ url_for('static', filename='js/graph-helpers.js') }}?v=3.8"></script>
-  <script src="{{ url_for('static', filename='js/filter-bar.js') }}?v=1.0"></script>
-  <script src="{{ url_for('static', filename='graph_v4.js') }}?v=4.9"></script>
+  <script src="{{ url_for('static', filename='js/graph-helpers.js') }}?v=3.9"></script>
+  <script src="{{ url_for('static', filename='js/filter-bar.js') }}?v=1.1"></script>
+  <script src="{{ url_for('static', filename='graph_v4.js') }}?v=5.0"></script>
   <!-- 🌟 Enhanced PROFESSIONAL LEGEND PANEL -->
   <div class="legend-box" style="
     display: none;
@@ -2087,7 +2117,7 @@
   <output id="iconToast" aria-live="polite"></output>
 
   <!-- Graph zoom / pan controls — drive the existing d3.zoom (graph.js) -->
-  <style>
+  <style nonce="{{ csp_nonce }}">
     #zoomControls{position:fixed;right:20px;bottom:22px;z-index:50;display:flex;flex-direction:column;gap:10px;align-items:center;
       font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
     #zoomControls .zc-group{display:flex;flex-direction:column;background:#fff;border:1px solid #e2e8f0;border-radius:12px;

@@ -152,14 +152,16 @@
 (function () {
   function fmtINShort(n) {
     n = Number(n) || 0;
+    // Fix: SonarCloud javascript:S2814/S2392 — one declaration of s for both branches
+    var s;
     if (n >= 1e7) {
-      var s = (n / 1e7).toFixed(2);
+      s = (n / 1e7).toFixed(2);
       if (s.endsWith('.00')) s = s.slice(0, -3);
       else if (s.endsWith('0')) s = s.slice(0, -1);
       return '₹' + s + ' Cr';
     }
     if (n >= 1e5) {
-      var s = (n / 1e5).toFixed(2);
+      s = (n / 1e5).toFixed(2);
       if (s.endsWith('.00')) s = s.slice(0, -3);
       else if (s.endsWith('0')) s = s.slice(0, -1);
       return '₹' + s + ' L';

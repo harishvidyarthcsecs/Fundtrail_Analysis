@@ -200,6 +200,71 @@
     }
   });
 
+  // Fix: SonarCloud javascript:S2004 — the batch-upload helpers are hoisted out of the
+  // submit handler (shared `batch` context) so callbacks never nest >4 function levels.
+  var batch = null;
+
+  function next(i) {
+    if (i >= batch.files.length) {
+      btn.innerHTML = batch.failed ? ('Done — ' + batch.failed + ' failed. Reloading…') : 'All uploaded. Reloading…';
+      setTimeout(function () { globalThis.location.reload(); }, 1200);
+      return;
+    }
+    sendOne(i, false);
+  }
+
+  function offerReplace(i, body) {
+    var li = batch.items[i].closest('li');
+    if (!li || li.querySelector('.replace-btn')) return;
+    var msg = document.createElement('div');
+    msg.className = 'text-muted mt-1';
+    msg.style.fontSize = '12px';
+    var ackNo = body.ack || '';
+    msg.textContent = ackNo ? ('This ACK (' + ackNo + ') already has data.') : 'This ACK already has data.';
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn btn-danger btn-sm mt-1 replace-btn';
+    b.textContent = 'Replace existing & re-upload';
+    b.addEventListener('click', function () {
+      var q = 'This will permanently delete all existing transaction data for ACK '
+              + (ackNo || 'this case') + ' and replace it with the new file. Are you sure?';
+      if (!globalThis.confirm(q)) return;
+      b.disabled = true; batch.failed = Math.max(0, batch.failed - 1);
+      msg.remove(); b.remove();
+      sendOne(i, true);
+    });
+    msg.appendChild(document.createElement('br'));
+    msg.appendChild(b);
+    li.appendChild(msg);
+  }
+
+  function sendOne(i, replace) {
+    var fd = new FormData();
+    fd.append('csrf_token', batch.csrf);
+    fd.append('excel_file', batch.files[i]);
+    if (replace) fd.append('force', 'replace');
+    batch.items[i].className = 'badge badge-progress';
+    fetch(form.action, { method: 'POST', body: fd, credentials: 'same-origin' })
+      .then(function (r) {
+        if (r.ok) { batch.items[i].className = 'badge badge-closed'; return null; }
+        // A 409 means the case/file already exists and CAN be replaced.
+        if (r.status === 409) { return r.json().catch(function () { return null; }); }
+        batch.items[i].className = 'badge badge-flagged'; batch.failed++; return null;
+      })
+      .then(function (body) {
+        if (body && body.replaceable) {
+          batch.items[i].className = 'badge badge-flagged';
+          offerReplace(i, body);
+        }
+      })
+      .catch(function () { batch.items[i].className = 'badge badge-flagged'; batch.failed++; })
+      .finally(function () {
+        batch.done++;
+        batch.bar.style.width = Math.round(batch.done / batch.files.length * 100) + '%';
+        next(i + 1);
+      });
+  }
+
   form.addEventListener('submit', function (e) {
     if (btn.disabled) { e.preventDefault(); return; }
     var files = Array.prototype.slice.call(input.files);
@@ -213,68 +278,14 @@
     e.preventDefault();
     btn.disabled = true;
     progress.hidden = false;
-    var bar = progress.querySelector('span');
-    var csrf = form.querySelector('input[name="csrf_token"]').value;
-    var done = 0, failed = 0;
-    var items = list.querySelectorAll('li .badge');
-
-    function next(i) {
-      if (i >= files.length) {
-        btn.innerHTML = failed ? ('Done — ' + failed + ' failed. Reloading…') : 'All uploaded. Reloading…';
-        setTimeout(function () { globalThis.location.reload(); }, 1200);
-        return;
-      }
-      sendOne(i, false);
-    }
-
-    function sendOne(i, replace) {
-      var fd = new FormData();
-      fd.append('csrf_token', csrf);
-      fd.append('excel_file', files[i]);
-      if (replace) fd.append('force', 'replace');
-      items[i].className = 'badge badge-progress';
-      fetch(form.action, { method: 'POST', body: fd, credentials: 'same-origin' })
-        .then(function (r) {
-          if (r.ok) { items[i].className = 'badge badge-closed'; return null; }
-          // A 409 means the case/file already exists and CAN be replaced.
-          if (r.status === 409) { return r.json().catch(function () { return null; }); }
-          items[i].className = 'badge badge-flagged'; failed++; return null;
-        })
-        .then(function (body) {
-          if (body && body.replaceable) {
-            items[i].className = 'badge badge-flagged';
-            var li = items[i].closest('li');
-            if (li && !li.querySelector('.replace-btn')) {
-              var msg = document.createElement('div');
-              msg.className = 'text-muted mt-1';
-              msg.style.fontSize = '12px';
-              var ackNo = body.ack || '';
-              msg.textContent = ackNo ? ('This ACK (' + ackNo + ') already has data.') : 'This ACK already has data.';
-              var b = document.createElement('button');
-              b.type = 'button';
-              b.className = 'btn btn-danger btn-sm mt-1 replace-btn';
-              b.textContent = 'Replace existing & re-upload';
-              b.addEventListener('click', function () {
-                var q = 'This will permanently delete all existing transaction data for ACK '
-                        + (ackNo || 'this case') + ' and replace it with the new file. Are you sure?';
-                if (!globalThis.confirm(q)) return;
-                b.disabled = true; failed = Math.max(0, failed - 1);
-                msg.remove(); b.remove();
-                sendOne(i, true);
-              });
-              msg.appendChild(document.createElement('br'));
-              msg.appendChild(b);
-              li.appendChild(msg);
-            }
-          }
-        })
-        .catch(function () { items[i].className = 'badge badge-flagged'; failed++; })
-        .finally(function () {
-          done++;
-          bar.style.width = Math.round(done / files.length * 100) + '%';
-          next(i + 1);
-        });
-    }
+    batch = {
+      files: files,
+      bar: progress.querySelector('span'),
+      csrf: form.querySelector('input[name="csrf_token"]').value,
+      done: 0,
+      failed: 0,
+      items: list.querySelectorAll('li .badge')
+    };
     btn.innerHTML = '<span class="spinner" role="status" aria-label="Uploading"></span> Uploading batch…';
     next(0);
   });
@@ -287,14 +298,16 @@
 (function () {
   function fmtINShort(n) {
     n = Number(n) || 0;
+    // Fix: SonarCloud javascript:S2814/S2392 — one declaration of s for both branches
+    var s;
     if (n >= 1e7) {
-      var s = (n / 1e7).toFixed(2);
+      s = (n / 1e7).toFixed(2);
       if (s.endsWith('.00')) s = s.slice(0, -3);
       else if (s.endsWith('0')) s = s.slice(0, -1);
       return '₹' + s + ' Cr';
     }
     if (n >= 1e5) {
-      var s = (n / 1e5).toFixed(2);
+      s = (n / 1e5).toFixed(2);
       if (s.endsWith('.00')) s = s.slice(0, -3);
       else if (s.endsWith('0')) s = s.slice(0, -1);
       return '₹' + s + ' L';

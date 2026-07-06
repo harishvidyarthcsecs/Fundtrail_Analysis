@@ -88,7 +88,11 @@ test('computeRepeatedAccountDetails returns sorted summary of duplicate accounts
   assert.strictEqual(details[0].account, 'Acc1');
   assert.strictEqual(details[0].count, 3);
   assert.deepStrictEqual(details[0].layers, [2, 3, 4]);
-  assert.deepStrictEqual(details[0].banks.sort(), ['ICICI', 'SBI'].sort());
+  // Fix: SonarCloud javascript:S2871 — explicit compare function for a reliable sort
+  assert.deepStrictEqual(
+    details[0].banks.sort((a, b) => a.localeCompare(b)),
+    ['ICICI', 'SBI'].sort((a, b) => a.localeCompare(b))
+  );
 });
 
 test('findPathToAccount searches tree and traces path', () => {
@@ -111,9 +115,18 @@ test('findPathToAccount searches tree and traces path', () => {
   assert.strictEqual(path[2].data.name, 'Acc3');
 });
 
-test('normalizeFilterValue normalizes value types', () => {
-  assert.strictEqual(helpers.normalizeFilterValue('amount', '₹1,500.50'), 1500.5);
-  assert.strictEqual(helpers.normalizeFilterValue('layer', 'Layer 3'), 3);
+// Fix: SonarCloud javascript:S3800 — numeric parsing moved to filterNumericValue
+// (number|null); normalizeFilterValue now always returns a string.
+test('filterNumericValue parses numeric columns', () => {
+  assert.strictEqual(helpers.filterNumericValue('amount', '₹1,500.50'), 1500.5);
+  assert.strictEqual(helpers.filterNumericValue('layer', 'Layer 3'), 3);
+  assert.strictEqual(helpers.filterNumericValue('bank_name', 'SBI'), null);
+  assert.strictEqual(helpers.filterNumericValue('amount', null), null);
+});
+
+test('normalizeFilterValue normalizes values to strings', () => {
+  assert.strictEqual(helpers.normalizeFilterValue('amount', '₹1,500.50'), '1500.5');
+  assert.strictEqual(helpers.normalizeFilterValue('layer', 'Layer 3'), '3');
   assert.strictEqual(helpers.normalizeFilterValue('bank_name', ' SBI '), 'SBI');
   assert.strictEqual(helpers.normalizeFilterValue('bank_name', null), 'N/A');
 });

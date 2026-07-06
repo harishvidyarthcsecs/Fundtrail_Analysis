@@ -499,8 +499,9 @@ def generate_csp_nonce():
 
 @app.context_processor
 def inject_csp_nonce():
-    """Inject CSP nonce into templates"""
-    return {"csp_nonce": g.csp_nonce}
+    """Inject CSP nonce into templates (safe default when before_request was skipped,
+    e.g. very early error pages)."""
+    return {"csp_nonce": getattr(g, "csp_nonce", "")}
 
 
 @app.after_request
@@ -518,10 +519,14 @@ def set_security_headers(response):
     # Use the nonce generated in before_request
     nonce = getattr(g, "csp_nonce", "")
 
+    # Fix: ZAP 10055 (style-src unsafe-inline) — <style> blocks are nonce'd, so
+    # style-src drops 'unsafe-inline'; the many legacy style="" attributes stay
+    # allowed via style-src-attr (supported by every Chromium/WebView2 target).
     csp_policy = (
         "default-src 'self'; "
         f"script-src 'self' 'nonce-{nonce}'; "
-        "style-src 'self' 'unsafe-inline'; "
+        f"style-src 'self' 'nonce-{nonce}'; "
+        "style-src-attr 'unsafe-inline'; "
         "img-src 'self' data:; "
         "font-src 'self'; "
         "connect-src 'self'; "
@@ -533,6 +538,11 @@ def set_security_headers(response):
     response.headers["Content-Security-Policy"] = csp_policy
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
+    # Fix: ZAP 90004 (COEP missing) — every asset is self-hosted (CSP 'self'), so
+    # full cross-origin isolation is safe to require.
+    response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    response.headers["Cross-Origin-Embedder-Policy"] = "require-corp"
+    response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
 
     # Remove Server header to prevent version disclosure
     response.headers.pop("Server", None)
@@ -629,31 +639,44 @@ DISTRICT_TO_STATE = {
 # value to one canonical UPPERCASE name so the analytics distinct-state count never
 # exceeds 36. Order of application: value.upper().strip() -> STATE_NORMALISE lookup ->
 # canonical if present in CANONICAL_STATES, else the cleaned value (logged as unrecognised).
+
+# Fix: SonarCloud python:S1192 — canonical names that repeat across CANONICAL_STATES
+# and the STATE_NORMALISE variant map live in one constant each.
+_ANDHRA_PRADESH = "ANDHRA PRADESH"
+_HIMACHAL_PRADESH = "HIMACHAL PRADESH"
+_MADHYA_PRADESH = "MADHYA PRADESH"
+_TAMIL_NADU = "Sample State"
+_UTTAR_PRADESH = "UTTAR PRADESH"
+_WEST_BENGAL = "WEST BENGAL"
+_ANDAMAN_NICOBAR = "ANDAMAN AND NICOBAR ISLANDS"
+_JAMMU_KASHMIR = "JAMMU AND KASHMIR"
+_DNH_DAMAN_DIU = "DADRA AND NAGAR HAVELI AND DAMAN AND DIU"
+
 CANONICAL_STATES = {
-    "ANDHRA PRADESH", "ARUNACHAL PRADESH", "ASSAM", "BIHAR", "CHHATTISGARH", "GOA",
-    "GUJARAT", "HARYANA", "HIMACHAL PRADESH", "JHARKHAND", "KARNATAKA", "KERALA",
-    "MADHYA PRADESH", "MAHARASHTRA", "MANIPUR", "MEGHALAYA", "MIZORAM", "NAGALAND",
-    "ODISHA", "PUNJAB", "RAJASTHAN", "SIKKIM", "Sample State", "TELANGANA", "TRIPURA",
-    "UTTAR PRADESH", "UTTARAKHAND", "WEST BENGAL",
+    _ANDHRA_PRADESH, "ARUNACHAL PRADESH", "ASSAM", "BIHAR", "CHHATTISGARH", "GOA",
+    "GUJARAT", "HARYANA", _HIMACHAL_PRADESH, "JHARKHAND", "KARNATAKA", "KERALA",
+    _MADHYA_PRADESH, "MAHARASHTRA", "MANIPUR", "MEGHALAYA", "MIZORAM", "NAGALAND",
+    "ODISHA", "PUNJAB", "RAJASTHAN", "SIKKIM", _TAMIL_NADU, "TELANGANA", "TRIPURA",
+    _UTTAR_PRADESH, "UTTARAKHAND", _WEST_BENGAL,
     # 8 Union Territories
-    "ANDAMAN AND NICOBAR ISLANDS", "CHANDIGARH",
-    "DADRA AND NAGAR HAVELI AND DAMAN AND DIU", "DELHI", "JAMMU AND KASHMIR", "LADAKH",
+    _ANDAMAN_NICOBAR, "CHANDIGARH",
+    _DNH_DAMAN_DIU, "DELHI", _JAMMU_KASHMIR, "LADAKH",
     "LAKSHADWEEP", "PUDUCHERRY",
 }
 
 STATE_NORMALISE = {
-    "TN": "Sample State", "Sample State": "Sample State",
+    "TN": _TAMIL_NADU, "Sample State": _TAMIL_NADU,
     "MH": "MAHARASHTRA", "MAHA": "MAHARASHTRA",
-    "AP": "ANDHRA PRADESH", "ANDHRAPRADESH": "ANDHRA PRADESH",
+    "AP": _ANDHRA_PRADESH, "ANDHRAPRADESH": _ANDHRA_PRADESH,
     "KA": "KARNATAKA", "KARNATKA": "KARNATAKA",
     "DL": "DELHI", "NEW DELHI": "DELHI", "NCT OF DELHI": "DELHI", "DELHI (NCT)": "DELHI",
-    "J&K": "JAMMU AND KASHMIR", "JAMMU & KASHMIR": "JAMMU AND KASHMIR",
-    "JAMMU AND KASHMIR (UT)": "JAMMU AND KASHMIR",
-    "UP": "UTTAR PRADESH",
+    "J&K": _JAMMU_KASHMIR, "JAMMU & KASHMIR": _JAMMU_KASHMIR,
+    "JAMMU AND KASHMIR (UT)": _JAMMU_KASHMIR,
+    "UP": _UTTAR_PRADESH,
     "UK": "UTTARAKHAND", "UTTRAKHAND": "UTTARAKHAND", "UTTARANCHAL": "UTTARAKHAND",
-    "WB": "WEST BENGAL",
-    "HP": "HIMACHAL PRADESH", "PB": "PUNJAB", "RJ": "RAJASTHAN",
-    "MP": "MADHYA PRADESH",
+    "WB": _WEST_BENGAL,
+    "HP": _HIMACHAL_PRADESH, "PB": "PUNJAB", "RJ": "RAJASTHAN",
+    "MP": _MADHYA_PRADESH,
     "CG": "CHHATTISGARH", "CHATTISGARH": "CHHATTISGARH", "CHHATISGARH": "CHHATTISGARH",
     "OD": "ODISHA", "ORISSA": "ODISHA",
     "JH": "JHARKHAND", "JHARKAND": "JHARKHAND",
@@ -664,39 +687,39 @@ STATE_NORMALISE = {
     "TS": "TELANGANA", "TELENGANA": "TELANGANA",
     "HR": "HARYANA", "CH": "CHANDIGARH",
     "PY": "PUDUCHERRY", "PONDICHERRY": "PUDUCHERRY", "PONDICHERY": "PUDUCHERRY",
-    "AN": "ANDAMAN AND NICOBAR ISLANDS", "ANDAMAN & NICOBAR": "ANDAMAN AND NICOBAR ISLANDS",
-    "ANDAMAN & NICOBAR ISLANDS": "ANDAMAN AND NICOBAR ISLANDS",
-    "ANDAMAN AND NICOBAR": "ANDAMAN AND NICOBAR ISLANDS",
-    "DN": "DADRA AND NAGAR HAVELI AND DAMAN AND DIU",
-    "DADRA & NAGAR HAVELI": "DADRA AND NAGAR HAVELI AND DAMAN AND DIU",
-    "DAMAN & DIU": "DADRA AND NAGAR HAVELI AND DAMAN AND DIU",
-    "DADRA AND NAGAR HAVELI": "DADRA AND NAGAR HAVELI AND DAMAN AND DIU",
+    "AN": _ANDAMAN_NICOBAR, "ANDAMAN & NICOBAR": _ANDAMAN_NICOBAR,
+    "ANDAMAN & NICOBAR ISLANDS": _ANDAMAN_NICOBAR,
+    "ANDAMAN AND NICOBAR": _ANDAMAN_NICOBAR,
+    "DN": _DNH_DAMAN_DIU,
+    "DADRA & NAGAR HAVELI": _DNH_DAMAN_DIU,
+    "DAMAN & DIU": _DNH_DAMAN_DIU,
+    "DADRA AND NAGAR HAVELI": _DNH_DAMAN_DIU,
     "LD": "LAKSHADWEEP", "LA": "LADAKH",
     # Variants actually present in the bundled IFSC dataset's STATE field (dirty data:
     # run-together names, typos, and district/city names dumped into the state column).
-    "ANDAMAN AND NICOBAR ISLAND": "ANDAMAN AND NICOBAR ISLANDS",
-    "ANDAMANANDNICOBAR": "ANDAMAN AND NICOBAR ISLANDS",
+    "ANDAMAN AND NICOBAR ISLAND": _ANDAMAN_NICOBAR,
+    "ANDAMANANDNICOBAR": _ANDAMAN_NICOBAR,
     "CHANDIGARH UT": "CHANDIGARH",
     "CHHATISHGARH": "CHHATTISGARH",
-    "DADAR AND NAGAR HAVELI": "DADRA AND NAGAR HAVELI AND DAMAN AND DIU",
-    "DADARA AND NAGAR HAVELI AND DAMAN AND DIU": "DADRA AND NAGAR HAVELI AND DAMAN AND DIU",
-    "DADRA": "DADRA AND NAGAR HAVELI AND DAMAN AND DIU",
-    "DAMAN": "DADRA AND NAGAR HAVELI AND DAMAN AND DIU",
-    "DAMAN AND DIU": "DADRA AND NAGAR HAVELI AND DAMAN AND DIU",
-    "UT OF DAMAN AND DIU": "DADRA AND NAGAR HAVELI AND DAMAN AND DIU",
+    "DADAR AND NAGAR HAVELI": _DNH_DAMAN_DIU,
+    "DADARA AND NAGAR HAVELI AND DAMAN AND DIU": _DNH_DAMAN_DIU,
+    "DADRA": _DNH_DAMAN_DIU,
+    "DAMAN": _DNH_DAMAN_DIU,
+    "DAMAN AND DIU": _DNH_DAMAN_DIU,
+    "UT OF DAMAN AND DIU": _DNH_DAMAN_DIU,
     "GUJRAT": "GUJARAT",
     "HARKHAND": "JHARKHAND",
-    "HIMACHALPRADESH": "HIMACHAL PRADESH",
-    "HIMANCHAL PRADESH": "HIMACHAL PRADESH",
-    "JAMMUANDKASHMIR": "JAMMU AND KASHMIR",
+    "HIMACHALPRADESH": _HIMACHAL_PRADESH,
+    "HIMANCHAL PRADESH": _HIMACHAL_PRADESH,
+    "JAMMUANDKASHMIR": _JAMMU_KASHMIR,
     "KARANATAKA": "KARNATAKA",
-    "MADHY PRADESH": "MADHYA PRADESH",
-    "MADHYAPRADESH": "MADHYA PRADESH",
+    "MADHY PRADESH": _MADHYA_PRADESH,
+    "MADHYAPRADESH": _MADHYA_PRADESH,
     "ODHISA": "ODISHA",
     "RAJASTAN": "RAJASTHAN",
     "UTTARKHAND": "UTTARAKHAND",
-    "UTTARPRADESH": "UTTAR PRADESH",
-    "WESTBENGAL": "WEST BENGAL",
+    "UTTARPRADESH": _UTTAR_PRADESH,
+    "WESTBENGAL": _WEST_BENGAL,
     # District/city names found in the STATE column -> their actual state/UT.
     "BANGALORE URBAN": "KARNATAKA",
     "DAKSHIN KANNAD": "KARNATAKA",
@@ -1650,6 +1673,15 @@ def backfill_complaints():
         logger.exception(f"backfill_complaints failed: {e}")
 
 
+# Fix: SonarCloud python:S3776 — per-row resolution extracted from backfill_state_city
+def _resolve_row_state_city(gsc, ifsc, cur_state, cur_city):
+    blank = (not cur_state) or str(cur_state).strip().upper() in ("", "UNKNOWN")
+    if blank or not cur_city:
+        st, ct = gsc(ifsc)
+        return normalise_state(st if blank else cur_state), normalise_city(cur_city if cur_city else ct)
+    return normalise_state(cur_state), normalise_city(cur_city)
+
+
 def backfill_state_city():
     """One-time, idempotent backfill of state/city for transactions that still lack them
     (uploaded before ingest-time resolution). Resolves from the in-memory IFSC dict;
@@ -1665,14 +1697,7 @@ def backfill_state_city():
     ).all()
     updates = []
     for rid, ifsc, cur_state, cur_city in rows:
-        blank = (not cur_state) or str(cur_state).strip().upper() in ("", "UNKNOWN")
-        if blank or not cur_city:
-            st, ct = _gsc(ifsc)
-            new_state = normalise_state(st if blank else cur_state)
-            new_city = normalise_city(cur_city if cur_city else ct)
-        else:
-            new_state = normalise_state(cur_state)
-            new_city = normalise_city(cur_city)
+        new_state, new_city = _resolve_row_state_city(_gsc, ifsc, cur_state, cur_city)
         if new_state != cur_state or new_city != cur_city:
             updates.append({"id": rid, "state": new_state, "city": new_city})
     if not updates:
@@ -1761,6 +1786,41 @@ def is_safe_url(target):
     return parsed.netloc in ALLOWED_HOSTS and parsed.scheme in ("http", "https")
 
 
+# Fix: SonarCloud python:S3776 — validation + apply steps extracted from change_password
+def _password_change_error(current_pw, new_pw, confirm_pw):
+    """Pre-checks for a password change; returns an error message or None."""
+    if not current_user.check_password(current_pw):
+        return "Current password is incorrect."
+    if new_pw != confirm_pw:
+        return "New passwords do not match."
+    if new_pw == current_pw:
+        return "New password must be different from your current password."
+    return None
+
+
+def _apply_password_change(new_pw, forced):
+    """Persist the new password; returns (redirect_response, error)."""
+    try:
+        current_user.set_password(new_pw)  # also validates complexity
+        current_user.must_change_password = False
+        db.session.commit()
+        log_usage("change_password")
+        try:
+            os.remove(os.path.join(secure_base, INITIAL_CREDENTIALS_FILENAME))
+        except OSError:
+            pass
+        flash("Password changed successfully.", "success")
+        # Forced change → log out so they re-authenticate with new password
+        if forced:
+            logout_user()
+            return redirect(url_for("login")), None
+        # Voluntary change → stay logged in, return to their dashboard
+        role = session.get("role", "")
+        return redirect(url_for("admin_dashboard") if role == "Admin" else url_for("index")), None
+    except ValueError as e:
+        return None, str(e)
+
+
 @app.route("/change_password", methods=["GET", "POST"])
 @login_required
 def change_password():
@@ -1774,33 +1834,11 @@ def change_password():
         new_pw = request.form.get("new_password", "")
         confirm_pw = request.form.get("confirm_password", "")
 
-        # 1. Verify the user knows their present password
-        if not current_user.check_password(current_pw):
-            error = "Current password is incorrect."
-        elif new_pw != confirm_pw:
-            error = "New passwords do not match."
-        elif new_pw == current_pw:
-            error = "New password must be different from your current password."
-        else:
-            try:
-                current_user.set_password(new_pw)  # also validates complexity
-                current_user.must_change_password = False
-                db.session.commit()
-                log_usage("change_password")
-                try:
-                    os.remove(os.path.join(secure_base, INITIAL_CREDENTIALS_FILENAME))
-                except OSError:
-                    pass
-                flash("Password changed successfully.", "success")
-                # Forced change → log out so they re-authenticate with new password
-                if forced:
-                    logout_user()
-                    return redirect(url_for("login"))
-                # Voluntary change → stay logged in, return to their dashboard
-                role = session.get("role", "")
-                return redirect(url_for("admin_dashboard") if role == "Admin" else url_for("index"))
-            except ValueError as e:
-                error = str(e)
+        error = _password_change_error(current_pw, new_pw, confirm_pw)
+        if error is None:
+            response, error = _apply_password_change(new_pw, forced)
+            if response is not None:
+                return response
 
     return render_template("change_password.html", error=error, forced=forced)
 
@@ -2348,6 +2386,610 @@ def file_lock(filepath):
             pass
 
 
+# Fix: SonarCloud python:S3776 — upload_excel (complexity 335) is decomposed below.
+# Every helper is the former inline closure, hoisted verbatim to module scope (closure
+# variables became parameters); the route keeps the same order of operations.
+def norm(s):
+    s = str(s).replace(" ", " ")
+    s = re.sub(COLUMN_NAME_NORM_RE, " ", s).lower().strip()
+    return s
+
+
+def find_ack_no_column(columns):
+    if "Acknowledgement No." in columns:
+        return "Acknowledgement No."
+    for col in columns:
+        nc = norm(col)
+        if nc in ("acknowledgement no", "acknowledgement no.", "acknowledgement number", "ack no", "ack no.", "ack number"):
+            return col
+    return None
+
+
+def find_column_by_variants(columns, target_name, variants):
+    if target_name in columns:
+        return target_name
+    normalized_variants = {norm(v) for v in variants}
+    for col in columns:
+        if norm(col) in normalized_variants:
+            return col
+    return target_name
+
+
+def clean_str(val, default=""):
+    if pd.isna(val) or val is None:
+        return default
+    return str(val).strip()
+
+
+def sanitize_cell(value):
+    """Neutralise spreadsheet formula injection (CWE-1236) WITHOUT corrupting
+    legitimate numbers: only quote-prefix a value that starts with a formula
+    trigger AND is not a plain number (so '-500' / '+91...' stay intact)."""
+    if isinstance(value, str):
+        s = value.strip()
+        if s[:1] in ("=", "+", "-", "@", "\t", "\r"):
+            try:
+                float(s.replace(",", ""))
+            except ValueError:
+                return "'" + value
+    return value
+
+
+def find_sheet_name(xls_obj, target):
+    """Robustly find the sheet name (handles case/spacing/extra text)."""
+    names = xls_obj.sheet_names or []
+    # Exact match first
+    if target in names:
+        return target
+    # Trim & case-insensitive
+    for n in names:
+        if n and n.strip().lower() == target.strip().lower():
+            return n
+    # Containment (target inside sheet name)
+    for n in names:
+        if n and target.strip().lower() in n.strip().lower():
+            return n
+
+    # Normalize non-alphanum and compare
+    def simple(s):
+        return re.sub(r"[^0-9a-z]+", "", str(s).lower())
+
+    t_simple = simple(target)
+    for n in names:
+        if simple(n) == t_simple:
+            return n
+    return None
+
+
+def normalize_columns(df):
+    return [
+        str(c).encode("ascii", "ignore").decode().strip().replace(" ", " ").replace("\xa0", " ")
+        for c in df.columns
+    ]
+
+
+def clean_amount(value):
+    if pd.isna(value):
+        return 0.0
+    try:
+        return float(str(value).replace(",", "").strip())
+    except Exception:
+        return 0.0
+
+
+def clean_location(value):
+    """Normalize ATM location strings and strip common prefixes."""
+    if pd.isna(value) or value is None:
+        return None
+    s = str(value).strip()
+    prefixes = [
+        "Place of ATM :-",
+        "Place of ATM :",
+        "Place/Location of ATM :",
+        "Place/Location of ATM",
+        "Place / Location of ATM",
+        "Place of ATM",
+        "Place/Location",
+    ]
+    for p in prefixes:
+        if s.lower().startswith(p.lower()):
+            s = s[len(p):].strip(" :-")
+            break
+    return s or None
+
+
+def clean_bank_name(value):
+    """Clean bank name by removing HTML tags and truncating to 100 characters."""
+    if pd.isna(value) or value is None:
+        return ""
+    # Convert to string and strip whitespace
+    s = str(value).strip()
+    # Remove HTML tags (e.g., <hr/>, <br/>, etc.)
+    s = re.sub(r"<[^>]+>", "", s)
+    # Replace multiple spaces with single space
+    s = re.sub(r"\s+", " ", s)
+    # Strip again after HTML removal
+    s = s.strip()
+    # Truncate to 100 characters (column size limit)
+    if len(s) > 100:
+        s = s[:100]
+    return s
+
+
+def safe_txn_id(val):
+    if pd.isna(val) or val is None:
+        return ""
+    s = str(val).strip()
+    if re.fullmatch(r"\d+\.0", s):
+        s = s[:-2]
+    if re.fullmatch(r"\d+(\.\d+)?e\+\d+", s, flags=re.IGNORECASE):
+        try:
+            num = pd.to_numeric(val, errors="coerce")
+            if pd.notna(num):
+                s = f"{int(num):d}"
+        except Exception:
+            pass
+    return s
+
+
+def get_first_value(df, columns):
+    """Return first non-empty value for given column names from df."""
+    if df.empty:
+        return None
+    for col in columns:
+        if col in df.columns:
+            val = df.iloc[0].get(col)
+            if pd.notna(val) and str(val).strip():
+                return str(val).strip()
+    return None
+
+
+def _txn_id_from_cols(row, cols):
+    """Return the first valid txn id found across `cols` (present in row)."""
+    for col in cols:
+        if col in row.index:
+            s = safe_txn_id(row.get(col, ""))
+            if s:
+                return s
+    return ""
+
+
+def get_txn_id_from_row(row, utr2_col=None):
+    """Extract Transaction ID / UTR Number2 from a row."""
+    # Detected column first, then known exact variants.
+    primary = ([utr2_col] if utr2_col else []) + list(UTR_TXN_ID_VARIANTS)
+    s = _txn_id_from_cols(row, primary)
+    if s:
+        return s
+
+    # Fuzzy: columns mentioning UTR + (number2 / ends-with-2) + (transaction/txn/id).
+    def _is_fuzzy(col):
+        nc = norm(col)
+        has_number2 = (UTR_FUZZY_NUMBER2 in nc) or ("number2" in nc) or nc.endswith(" 2")
+        return "utr" in nc and has_number2 and any(x in nc for x in ("transaction", "txn", "id"))
+
+    s = _txn_id_from_cols(row, [c for c in row.index if _is_fuzzy(c)])
+    if s:
+        return s
+
+    # Last resort: any column with both "utr" and "number".
+    last = [c for c in row.index if "utr" in norm(c) and "number" in norm(c)]
+    return _txn_id_from_cols(row, last)
+
+
+def find_utr2_column(columns):
+    """Find the 'Transaction ID / UTR Number2' column among various possible names."""
+    # First, try exact matches
+    exact_matches = UTR_COLUMN_VARIANTS
+    for col in columns:
+        if col in exact_matches:
+            logger.debug(f"[FIND_UTR2] Exact match found: {col}")
+            return col
+
+    # Then try fuzzy matching with normalized names
+    known_normalized = [
+        "transaction id utr number2",
+        "transaction id utr number 2",
+        "transaction id  utr number2",
+        "transaction id  utr number 2",
+        "transaction id number2",
+        "transaction id utr",
+        "txn id utr number2",
+        "txn id utr number 2",
+        "txn id utr",
+        "utr number2",
+        "utr number 2",
+    ]
+
+    normalized_map = {col: norm(col) for col in columns}
+    for col, nc in normalized_map.items():
+        if nc in known_normalized:
+            logger.debug(f"[FIND_UTR2] Normalized match found: '{col}' -> '{nc}'")
+            return col
+
+    # Final fallback: Look for columns with all required components
+    for col, nc in normalized_map.items():
+        has_utr = "utr" in nc
+        has_number2 = (UTR_FUZZY_NUMBER2 in nc) or ("number2" in nc) or nc.endswith(" 2")
+        has_txn_id = any(x in nc for x in ["transaction", "txn", "id"])
+
+        if has_utr and has_number2 and has_txn_id:
+            logger.debug(f"[FIND_UTR2] Fuzzy pattern match found: '{col}' -> '{nc}'")
+            return col
+
+    # Try ANY column with UTR in name
+    for col, nc in normalized_map.items():
+        if "utr" in nc and "number" in nc:
+            logger.debug(f"[FIND_UTR2] Fallback match (UTR + Number): '{col}' -> '{nc}'")
+            return col
+
+    logger.debug(f"[FIND_UTR2] No match found. Available normalized columns: {list(normalized_map.values())}")
+    return None
+
+
+def find_acc_col_in_helper(df):
+    """Find the Account column in the ATM/cheque/hold helper sheets."""
+    if df.empty:
+        return None
+    return find_column_by_variants(
+        df.columns,
+        COL_ACCOUNT_NO_FULL,
+        [COL_ACCOUNT_NO_FULL, "Account No./ Wallet /PG/PA Id", COL_ACCOUNT_NO, "Account No.", "Account Number", "From Account", "Source Account"]
+    )
+
+
+def get_df_str(df, col, default=""):
+    """Get a string value from a DataFrame's first row safely."""
+    if not df.empty and col and col in df.columns:
+        val = df.iloc[0][col]
+        return clean_str(val, default)
+    return default
+
+
+def _index_by_account(df):
+    if df.empty:
+        return {}
+    acc_col = find_acc_col_in_helper(df)
+    if not acc_col or acc_col not in df.columns:
+        return {}
+    tmp = df.copy()
+    tmp["_acc_key"] = tmp[acc_col].astype(str).str.strip()
+    # NB: dict(groupby) breaks on pandas >=2.x — a DataFrameGroupBy exposes a
+    # `.keys` attribute (the grouping column name, a str), so dict() treats it
+    # as a mapping and calls that str -> "'str' object is not callable". Build
+    # the {key: group_df} mapping via iter() instead (SonarCloud python:S7500).
+    return dict(iter(tmp.groupby("_acc_key")))
+
+
+def _purge_for_replace(acks, filename):
+    """Delete all stored data for the given ACK(s) so the new file can replace
+    it. Group-isolation: a non-SuperAdmin may only replace their own cases.
+    Returns False (no delete) if any conflicting ACK belongs to another group."""
+    for _a in acks:
+        _c = Complaint.query.filter_by(ack_no=_a).first()
+        if _c and not is_superadmin() and _c.owner_admin_id not in (None, current_user.id):
+            return False
+    existing = Transaction.query.filter(Transaction.ack_no.in_(acks)).all()
+    tx_ids = [t.txn_id for t in existing if t.txn_id]
+    up_ids = {t.upload_id for t in existing if t.upload_id}
+    if tx_ids:
+        KYCDetails.query.filter(KYCDetails.txn_id.in_(tx_ids)).delete(synchronize_session="fetch")
+    for model_cls in (MRMStatusLog, MRMTracking, POHRefundDetails, CaseNote, Transaction, Complaint):
+        model_cls.query.filter(model_cls.ack_no.in_(acks)).delete(synchronize_session="fetch")
+    for _uid in up_ids:
+        UploadedFile.query.filter_by(id=_uid).delete(synchronize_session="fetch")
+    # Drop any prior same-name upload row by this uploader too.
+    UploadedFile.query.filter_by(filename=filename, uploader=session.get("username")).delete(
+        synchronize_session="fetch"
+    )
+    db.session.commit()
+    return True
+
+
+def _ux_resolve_sheet(xls, excel_engine):
+    """Find the main transactions sheet ('Money Transfer to' or best fallback)."""
+    sheet_name = find_sheet_name(xls, "Money Transfer to")
+    if not sheet_name:
+        # Fallback: scan all sheets to find one with an Acknowledgement No column
+        for name in xls.sheet_names or []:
+            try:
+                temp_df = pd.read_excel(xls, sheet_name=name, nrows=0, engine=excel_engine)
+                if find_ack_no_column(temp_df.columns):
+                    sheet_name = name
+                    logger.info(f"Found Acknowledgement No. column in sheet '{name}', using it as fallback.")
+                    break
+            except Exception as ex:
+                logger.debug(f"Error checking columns of sheet '{name}': {ex}")
+
+    # If still not found and there is exactly one sheet, fallback to it
+    if not sheet_name and len(xls.sheet_names or []) == 1:
+        sheet_name = xls.sheet_names[0]
+        logger.info(f"Only one sheet found ('{sheet_name}'), falling back to it.")
+
+    if not sheet_name:
+        available = ", ".join([f"'{s}'" for s in (xls.sheet_names or [])])
+        raise ValueError(f"Worksheet named 'Money Transfer to' (or sheet containing 'Acknowledgement No.') not found. Available sheets: {available}")
+    return sheet_name
+
+
+def _ux_dedup_response(acknos_in_excel, filename):
+    """ACK-No dedup / force-replace gate. Returns a response tuple to send, or None
+    to continue with the ingest."""
+    force_replace = (request.form.get("force") or "").strip().lower() == "replace"
+    dup_tx = Transaction.query.filter(Transaction.ack_no.in_(acknos_in_excel)).first()
+    name_dup = UploadedFile.query.filter_by(filename=filename, uploader=session.get("username")).first()
+
+    if force_replace and (dup_tx or name_dup):
+        if not _purge_for_replace(acknos_in_excel, filename):
+            return jsonify({
+                "error": f"ACK {dup_tx.ack_no if dup_tx else acknos_in_excel[0]} belongs to a "
+                         f"different admin group, so you cannot replace it.",
+                "replaceable": False,
+            }), 403
+        # Audit the destructive replace (user, ACK, timestamp via log_usage).
+        for _ack in acknos_in_excel:
+            log_usage("replace_upload", filename=filename, ack_no=_ack)
+        return None
+    if dup_tx:
+        return jsonify({
+            "error": f"ACK {dup_tx.ack_no} already has data. Click \"Replace existing\" to "
+                     f"overwrite it with this file, or delete the existing upload first.",
+            "replaceable": True, "ack": dup_tx.ack_no,
+        }), 409
+    if name_dup:
+        return jsonify({
+            "error": f"\"{filename}\" was already uploaded. Click \"Replace existing\" to "
+                     f"overwrite it, or delete the existing upload first.",
+            "replaceable": True,
+        }), 409
+    return None
+
+
+def _ux_read_helper_sheets(xls, excel_engine):
+    """Read + sanitize + column-normalize the ATM / cheque / hold sheets."""
+    atm_df = (
+        pd.read_excel(xls, sheet_name=TXN_WITHDRAWAL_ATM, engine=excel_engine)
+        if TXN_WITHDRAWAL_ATM in xls.sheet_names
+        else pd.DataFrame()
+    )
+    chq_df = (
+        pd.read_excel(xls, sheet_name="Cash Withdrawal through Cheque", engine=excel_engine)
+        if "Cash Withdrawal through Cheque" in xls.sheet_names
+        else pd.DataFrame()
+    )
+    hold_df = (
+        pd.read_excel(xls, sheet_name="Transaction put on hold", engine=excel_engine)
+        if "Transaction put on hold" in xls.sheet_names
+        else pd.DataFrame()
+    )
+    for df in (atm_df, chq_df, hold_df):
+        if not df.empty:
+            for col in df.columns:
+                df[col] = df[col].apply(sanitize_cell)
+            df.columns = normalize_columns(df)
+    return atm_df, chq_df, hold_df
+
+
+def _ux_tx_cols(tx_df):
+    """Resolve every needed column of the main transactions sheet."""
+    col_ack = find_ack_no_column(tx_df.columns)
+    if not col_ack:
+        raise ValueError("Column 'Acknowledgement No.' not found in the worksheet.")
+    return {
+        "ack": col_ack,
+        "to_acc": find_column_by_variants(tx_df.columns, COL_ACCOUNT_NO, [COL_ACCOUNT_NO, "Account No.", "Account Number", "To Account", "Beneficiary Account", "To Acc", "Acc No", "Beneficiary Acc", "Destination Account"]),
+        "from_acc": find_column_by_variants(tx_df.columns, COL_ACCOUNT_NO_FULL, [COL_ACCOUNT_NO_FULL, "From Account", "Source Account", "Sender Account", "From Acc", "Sender Acc", "Account No./ Wallet /PG/PA Id", "Account No. / (Wallet /PG/PA) Id"]),
+        "amount": find_column_by_variants(tx_df.columns, COL_TXN_AMOUNT, [COL_TXN_AMOUNT, "Amount", "Txn Amount", "Transfer Amount", "Value", "Amt", "Transaction Amount (INR)", "Amount (INR)"]),
+        "bank": find_column_by_variants(tx_df.columns, "Bank/FIs", ["Bank/FIs", "Bank", "Bank Name", "Financial Institution", "FI", "Bank/FI"]),
+        "layer": find_column_by_variants(tx_df.columns, "Layer", ["Layer", "Layer No", "Layer Number"]),
+        "ifsc": find_column_by_variants(tx_df.columns, COL_IFSC, [COL_IFSC, "IFSC", "Ifsc_Code", "Bank IFSC", "IFSC Code"]),
+        "date": find_column_by_variants(tx_df.columns, COL_TXN_DATE, [COL_TXN_DATE, "Date", "Txn Date", "Transaction_Date", "Date of Transaction", "Transaction Date & Time"]),
+        "disputed": find_column_by_variants(tx_df.columns, COL_DISPUTED, [COL_DISPUTED, "Disputed Amt", "Disputed_Amount", "Lien Amount", "Disputed Amount (INR)"]),
+        "action": find_column_by_variants(tx_df.columns, "Action Taken By bank", ["Action Taken By bank", "Action Taken", "Action", "Status", "Action Taken By bank/FI", "Action Taken By bank/FIs"]),
+    }
+
+
+def _ux_helper_maps(atm_df, chq_df, hold_df):
+    """Column maps + per-account indexes for the ATM / cheque / hold sheets."""
+    maps = {
+        "atm_id_col": find_column_by_variants(atm_df.columns, "ATM ID", ["ATM ID", "ATM_ID", "Atm Id"]) if not atm_df.empty else None,
+        "atm_amount_col": find_column_by_variants(atm_df.columns, COL_WITHDRAWAL, [COL_WITHDRAWAL, "Amount", "Withdrawal Amt", "Withdrawn Amt"]) if not atm_df.empty else None,
+        "atm_date_col": find_column_by_variants(atm_df.columns, COL_WITHDRAWAL_DT, [COL_WITHDRAWAL_DT, "Date", "Withdrawal Date", "Withdrawal Time"]) if not atm_df.empty else None,
+        "chq_no_col": find_column_by_variants(chq_df.columns, "Cheque No", ["Cheque No", "Cheque No.", "Cheque Number"]) if not chq_df.empty else None,
+        "chq_amount_col": find_column_by_variants(chq_df.columns, COL_WITHDRAWAL, [COL_WITHDRAWAL, "Amount", "Withdrawal Amt", "Withdrawn Amt"]) if not chq_df.empty else None,
+        "chq_date_col": find_column_by_variants(chq_df.columns, COL_WITHDRAWAL_DT, [COL_WITHDRAWAL_DT, "Date", "Withdrawal Date", "Withdrawal Time"]) if not chq_df.empty else None,
+        "chq_ifsc_col": find_column_by_variants(chq_df.columns, COL_IFSC, [COL_IFSC, "IFSC", "Ifsc_Code", "Bank IFSC"]) if not chq_df.empty else None,
+        "atm_by_acc": _index_by_account(atm_df),
+        "chq_by_acc": _index_by_account(chq_df),
+        "hold_by_key": {},
+        "hold_acc_col": None,
+        "hold_txn_col": None,
+    }
+    if not hold_df.empty:
+        maps["hold_acc_col"] = find_acc_col_in_helper(hold_df)
+        maps["hold_txn_col"] = find_column_by_variants(
+            hold_df.columns,
+            COL_TRANSACTION_ID_UTR_NUMBER,
+            [COL_TRANSACTION_ID_UTR_NUMBER, "Transaction ID", "UTR Number", "Transaction ID / UTR Number", "Txn ID", "UTR"]
+        )
+        if maps["hold_acc_col"] and maps["hold_txn_col"]:
+            _h = hold_df.copy()
+            _h["_acc_key"] = _h[maps["hold_acc_col"]].astype(str).str.strip()
+            _h["_txn_key"] = _h[maps["hold_txn_col"]].astype(str).str.strip()
+            maps["hold_by_key"] = dict(iter(_h.groupby(["_acc_key", "_txn_key"])))
+    return maps
+
+
+def _ux_ifsc_state_city(tx_df, col_ifsc):
+    """Resolve STATE + CITY (district proxy) for every UNIQUE IFSC in ONE pass."""
+    from ifsc_utils import get_state_city as _get_state_city
+
+    _uniq_ifscs = {clean_str(v) for v in tx_df[col_ifsc].dropna().unique()} if col_ifsc else set()
+    _ifsc_state_city = {}
+    for _if in _uniq_ifscs:
+        if _if:
+            _st, _ct = _get_state_city(_if)
+            _ifsc_state_city[_if] = (normalise_state(_st), normalise_city(_ct))
+    return _ifsc_state_city
+
+
+def _ux_build_transaction(row, ctx):
+    """Build (and validate) one Transaction from a sheet row. Raises ValueError on
+    invalid data (caller counts the row as skipped)."""
+    cols = ctx["cols"]
+    maps = ctx["maps"]
+    empty_df = ctx["empty_df"]
+
+    acc_to = clean_str(row.get(cols["to_acc"]))
+    extracted_txn_id = get_txn_id_from_row(row, ctx["utr2_col"])
+    atm_info = maps["atm_by_acc"].get(acc_to, empty_df)
+    chq_info = maps["chq_by_acc"].get(acc_to, empty_df)
+    hold_info = (
+        maps["hold_by_key"].get((acc_to, extracted_txn_id), empty_df) if extracted_txn_id else empty_df
+    )
+
+    # Validate before creating transaction
+    from_account = clean_str(row.get(cols["from_acc"]))
+    to_account = acc_to  # Already stripped and extracted above
+    cleaned_amount = clean_amount(row.get(cols["amount"]))
+
+    if not validate_account_number(from_account):
+        raise ValueError(f"Invalid from_account: {from_account}")
+    if not validate_account_number(to_account):
+        raise ValueError(f"Invalid to_account: {to_account}")
+    if not validate_amount(cleaned_amount):
+        raise ValueError(f"Invalid amount: {cleaned_amount}")
+
+    hold_df = ctx["hold_df"]
+    ifsc_clean = clean_str(row.get(cols["ifsc"]))
+    state, city = ctx["ifsc_state_city"].get(ifsc_clean, ("UNKNOWN", "UNKNOWN"))
+    transaction = Transaction(
+        layer=int(row.get(cols["layer"], 0)) if row.get(cols["layer"]) is not None else 0,
+        from_account=from_account,
+        to_account=to_account,
+        account_number=to_account,
+        ack_no=ctx["ack_no"],
+        bank_name=clean_bank_name(row.get(cols["bank"])),
+        ifsc_code=ifsc_clean,
+        state=state,
+        city=city,
+        txn_date=clean_str(row.get(cols["date"])),
+        txn_id=extracted_txn_id,
+        amount=cleaned_amount,
+        disputed_amount=clean_amount(row.get(cols["disputed"])),
+        action_taken=clean_str(row.get(cols["action"])),
+        atm_id=get_df_str(atm_info, maps["atm_id_col"]) if not atm_info.empty else None,
+        atm_withdraw_amount=clean_amount(get_df_str(atm_info, maps["atm_amount_col"])) if not atm_info.empty else None,
+        atm_withdraw_date=get_df_str(atm_info, maps["atm_date_col"]) if not atm_info.empty else None,
+        atm_location=clean_location(
+            get_first_value(
+                atm_info,
+                [
+                    "ATM Location",
+                    "Location",
+                    "ATM Location / City",
+                    "ATM Address",
+                    "ATM Location/City",
+                    "Place/Location of ATM",
+                    "Place / Location of ATM",
+                ],
+            )
+        ),
+        cheque_no=get_df_str(chq_info, maps["chq_no_col"]) if not chq_info.empty else None,
+        cheque_withdraw_amount=clean_amount(get_df_str(chq_info, maps["chq_amount_col"]))
+        if not chq_info.empty
+        else None,
+        cheque_withdraw_date=get_df_str(chq_info, maps["chq_date_col"]) if not chq_info.empty else None,
+        cheque_ifsc=get_df_str(chq_info, maps["chq_ifsc_col"]) if not chq_info.empty else None,
+        put_on_hold_txn_id=get_df_str(hold_info, maps["hold_txn_col"])
+        if not hold_info.empty
+        else None,
+        put_on_hold_date=get_df_str(hold_info, find_column_by_variants(hold_df.columns, "Put on hold Date", ["Put on hold Date", "Hold Date", "Put On Hold Date & Time"])) if not hold_info.empty else None,
+        put_on_hold_amount=clean_amount(get_df_str(hold_info, find_column_by_variants(hold_df.columns, "Put on hold Amount", ["Put on hold Amount", "Hold Amount", "Put On Hold Amt"])))
+        if not hold_info.empty
+        else None,
+        upload_id=ctx["upload_id"],
+    )
+
+    # Restore saved refund details if any (Persistent POH Data)
+    if transaction.put_on_hold_txn_id:
+        poh_details = POHRefundDetails.query.filter_by(
+            ack_no=transaction.ack_no, txn_id=transaction.put_on_hold_txn_id
+        ).first()
+        if poh_details:
+            transaction.court_order_date = poh_details.court_order_date
+            transaction.refund_status = poh_details.refund_status
+            transaction.refund_amount = poh_details.refund_amount
+            # If this upload's hold sheet didn't carry the amount, restore
+            # the persisted one so a re-upload can't zero it out.
+            if not transaction.put_on_hold_amount and poh_details.put_on_hold_amount is not None:
+                transaction.put_on_hold_amount = poh_details.put_on_hold_amount
+
+    return transaction, extracted_txn_id
+
+
+def _ux_log_txn_id(idx, ack_no, extracted_txn_id, row, txn_id_counts):
+    """Count + debug-log txn-id extraction for the first rows."""
+    if extracted_txn_id:
+        txn_id_counts["found"] += 1
+        if idx < 2:  # Log first 2 rows with txn_id
+            logger.debug(f"[UPLOAD] Row {idx}: ACK={ack_no}, TXN_ID={extracted_txn_id}")
+    else:
+        txn_id_counts["missing"] += 1
+        if idx < 2:  # Log first 2 rows without txn_id
+            logger.debug(f"[UPLOAD] Row {idx}: ACK={ack_no}, TXN_ID=EMPTY")
+            # Debug: log what's in the row related to UTR/Transaction
+            for col in row.index:
+                if "utr" in col.lower() or "transaction" in col.lower() or "txn" in col.lower():
+                    logger.debug(f"  -> {col}: [REDACTED]")
+
+
+def _ux_register_complaints(acknos_in_excel, filename):
+    """Per-officer isolation: register a Complaint per ACK so the uploader (and any
+    admin-assigned officer) can see/access this case. Get-or-create; never clobber
+    an admin's manual reassignment."""
+    try:
+        for _ack in acknos_in_excel:
+            _ack_s = _canon_ack(_ack)
+            if not _ack_s:
+                continue
+            _c = Complaint.query.filter_by(ack_no=_ack_s).first()
+            # Determine the owning admin: admins own their own cases directly;
+            # officers' cases belong to their managing admin.
+            _owner_admin = (
+                current_user.id
+                if is_admin()
+                else getattr(current_user, "admin_id", None)
+            )
+            if not _c:
+                db.session.add(
+                    Complaint(
+                        ack_no=_ack_s,
+                        file_name=filename,
+                        uploaded_by=current_user.id,
+                        assigned_to=current_user.id,
+                        upload_time=datetime.now(timezone.utc),
+                        owner_admin_id=_owner_admin,
+                    )
+                )
+            else:
+                _c.file_name = filename
+                # Same ACK re-uploaded (e.g. the bank sent an updated Excel): refresh
+                # the upload date so the case reflects when it was last updated. The
+                # refund status lives in POHRefundDetails and is left untouched.
+                _c.upload_time = datetime.now(timezone.utc)
+                if _c.uploaded_by is None:
+                    _c.uploaded_by = current_user.id
+                if _c.assigned_to is None:
+                    _c.assigned_to = current_user.id
+                if _c.owner_admin_id is None:
+                    _c.owner_admin_id = _owner_admin
+        db.session.commit()
+    except Exception as _ce:
+        db.session.rollback()
+        logger.exception(f"Failed to register complaint rows for upload {filename}: {_ce}")
+
+
 @app.route("/upload_excel", methods=["POST"])
 @login_required
 @limiter.limit("20 per hour")
@@ -2403,49 +3045,8 @@ def upload_excel():
     xls = None
     try:
         # ✅ Step 2: Read Excel and extract acknowledgment numbers
-
-        def norm(s):
-            s = str(s).replace("\u00a0", " ")
-            s = re.sub(COLUMN_NAME_NORM_RE, " ", s).lower().strip()
-            return s
-
-        def find_ack_no_column(columns):
-            if "Acknowledgement No." in columns:
-                return "Acknowledgement No."
-            for col in columns:
-                nc = norm(col)
-                if nc in ("acknowledgement no", "acknowledgement no.", "acknowledgement number", "ack no", "ack no.", "ack number"):
-                    return col
-            return None
-
-        def find_column_by_variants(columns, target_name, variants):
-            if target_name in columns:
-                return target_name
-            normalized_variants = {norm(v) for v in variants}
-            for col in columns:
-                if norm(col) in normalized_variants:
-                    return col
-            return target_name
-
-        def clean_str(val, default=""):
-            if pd.isna(val) or val is None:
-                return default
-            return str(val).strip()
-
-        # Helper for sanitizing cell values to prevent CSV/Excel injection
-        def sanitize_cell(value):
-            """Neutralise spreadsheet formula injection (CWE-1236) WITHOUT corrupting
-            legitimate numbers: only quote-prefix a value that starts with a formula
-            trigger AND is not a plain number (so '-500' / '+91...' stay intact)."""
-            if isinstance(value, str):
-                s = value.strip()
-                if s[:1] in ("=", "+", "-", "@", "\t", "\r"):
-                    try:
-                        float(s.replace(",", ""))
-                    except ValueError:
-                        return "'" + value
-            return value
-
+        # (column/cell helpers live at module scope: norm, find_ack_no_column,
+        # find_column_by_variants, clean_str, sanitize_cell, ...)
         try:
             excel_engine = "openpyxl" if is_xlsx else "xlrd"
             xls = pd.ExcelFile(file_path, engine=excel_engine)
@@ -2454,52 +3055,7 @@ def upload_excel():
             flash("Error reading Excel file. Please ensure it is a valid Excel file.", "error")
             return redirect(ROUTE_INDEX)
 
-        # Robustly find the sheet name (handles case/spacing/extra text)
-        def find_sheet_name(xls_obj, target):
-            names = xls_obj.sheet_names or []
-            # Exact match first
-            if target in names:
-                return target
-            # Trim & case-insensitive
-            for n in names:
-                if n and n.strip().lower() == target.strip().lower():
-                    return n
-            # Containment (target inside sheet name)
-            for n in names:
-                if n and target.strip().lower() in n.strip().lower():
-                    return n
-
-            # Normalize non-alphanum and compare
-            def simple(s):
-                return re.sub(r"[^0-9a-z]+", "", str(s).lower())
-
-            t_simple = simple(target)
-            for n in names:
-                if simple(n) == t_simple:
-                    return n
-            return None
-
-        sheet_name = find_sheet_name(xls, "Money Transfer to")
-        if not sheet_name:
-            # Fallback: scan all sheets to find one with an Acknowledgement No column
-            for name in xls.sheet_names or []:
-                try:
-                    temp_df = pd.read_excel(xls, sheet_name=name, nrows=0, engine=excel_engine)
-                    if find_ack_no_column(temp_df.columns):
-                        sheet_name = name
-                        logger.info(f"Found Acknowledgement No. column in sheet '{name}', using it as fallback.")
-                        break
-                except Exception as ex:
-                    logger.debug(f"Error checking columns of sheet '{name}': {ex}")
-
-        # If still not found and there is exactly one sheet, fallback to it
-        if not sheet_name and len(xls.sheet_names or []) == 1:
-            sheet_name = xls.sheet_names[0]
-            logger.info(f"Only one sheet found ('{sheet_name}'), falling back to it.")
-
-        if not sheet_name:
-            available = ", ".join([f"'{s}'" for s in (xls.sheet_names or [])])
-            raise ValueError(f"Worksheet named 'Money Transfer to' (or sheet containing 'Acknowledgement No.') not found. Available sheets: {available}")
+        sheet_name = _ux_resolve_sheet(xls, excel_engine)
 
         tx_df = pd.read_excel(xls, sheet_name=sheet_name, engine=excel_engine)
 
@@ -2530,57 +3086,9 @@ def upload_excel():
         # has transactions (prevents double-counted amounts / missing complaints).
         # The user may pass force=replace (the "Replace existing" button) to OVERWRITE:
         # we then atomically purge the prior case data for those ACKs and re-ingest.
-        force_replace = (request.form.get("force") or "").strip().lower() == "replace"
-
-        def _purge_for_replace(acks):
-            """Delete all stored data for the given ACK(s) so the new file can replace
-            it. Group-isolation: a non-SuperAdmin may only replace their own cases.
-            Returns False (no delete) if any conflicting ACK belongs to another group."""
-            for _a in acks:
-                _c = Complaint.query.filter_by(ack_no=_a).first()
-                if _c and not is_superadmin() and _c.owner_admin_id not in (None, current_user.id):
-                    return False
-            existing = Transaction.query.filter(Transaction.ack_no.in_(acks)).all()
-            tx_ids = [t.txn_id for t in existing if t.txn_id]
-            up_ids = {t.upload_id for t in existing if t.upload_id}
-            if tx_ids:
-                KYCDetails.query.filter(KYCDetails.txn_id.in_(tx_ids)).delete(synchronize_session="fetch")
-            for _Model in (MRMStatusLog, MRMTracking, POHRefundDetails, CaseNote, Transaction, Complaint):
-                _Model.query.filter(_Model.ack_no.in_(acks)).delete(synchronize_session="fetch")
-            for _uid in up_ids:
-                UploadedFile.query.filter_by(id=_uid).delete(synchronize_session="fetch")
-            # Drop any prior same-name upload row by this uploader too.
-            UploadedFile.query.filter_by(filename=filename, uploader=session.get("username")).delete(
-                synchronize_session="fetch"
-            )
-            db.session.commit()
-            return True
-
-        dup_tx = Transaction.query.filter(Transaction.ack_no.in_(acknos_in_excel)).first()
-        name_dup = UploadedFile.query.filter_by(filename=filename, uploader=session.get("username")).first()
-
-        if force_replace and (dup_tx or name_dup):
-            if not _purge_for_replace(acknos_in_excel):
-                return jsonify({
-                    "error": f"ACK {dup_tx.ack_no if dup_tx else acknos_in_excel[0]} belongs to a "
-                             f"different admin group, so you cannot replace it.",
-                    "replaceable": False,
-                }), 403
-            # Audit the destructive replace (user, ACK, timestamp via log_usage).
-            for _ack in acknos_in_excel:
-                log_usage("replace_upload", filename=filename, ack_no=_ack)
-        elif dup_tx:
-            return jsonify({
-                "error": f"ACK {dup_tx.ack_no} already has data. Click \"Replace existing\" to "
-                         f"overwrite it with this file, or delete the existing upload first.",
-                "replaceable": True, "ack": dup_tx.ack_no,
-            }), 409
-        elif name_dup:
-            return jsonify({
-                "error": f"\"{filename}\" was already uploaded. Click \"Replace existing\" to "
-                         f"overwrite it, or delete the existing upload first.",
-                "replaceable": True,
-            }), 409
+        dedup_resp = _ux_dedup_response(acknos_in_excel, filename)
+        if dedup_resp is not None:
+            return dedup_resp
 
         # Re-read file to get binary data for storage
         with open(file_path, "rb") as f:
@@ -2598,49 +3106,8 @@ def upload_excel():
         db.session.flush()
 
         # ✅ Step 5: Process and insert transactions
-        atm_df = (
-            pd.read_excel(xls, sheet_name=TXN_WITHDRAWAL_ATM, engine=excel_engine)
-            if TXN_WITHDRAWAL_ATM in xls.sheet_names
-            else pd.DataFrame()
-        )
-        chq_df = (
-            pd.read_excel(xls, sheet_name="Cash Withdrawal through Cheque", engine=excel_engine)
-            if "Cash Withdrawal through Cheque" in xls.sheet_names
-            else pd.DataFrame()
-        )
-        hold_df = (
-            pd.read_excel(xls, sheet_name="Transaction put on hold", engine=excel_engine)
-            if "Transaction put on hold" in xls.sheet_names
-            else pd.DataFrame()
-        )
-
-        # Sanitize additional dataframes
-        if not atm_df.empty:
-            for col in atm_df.columns:
-                atm_df[col] = atm_df[col].apply(sanitize_cell)
-
-        if not chq_df.empty:
-            for col in chq_df.columns:
-                chq_df[col] = chq_df[col].apply(sanitize_cell)
-
-        if not hold_df.empty:
-            for col in hold_df.columns:
-                hold_df[col] = hold_df[col].apply(sanitize_cell)
-
-        def normalize_columns(df):
-            return [
-                str(c).encode("ascii", "ignore").decode().strip().replace("\u00a0", " ").replace("\xa0", " ")
-                for c in df.columns
-            ]
-
-        # Normalize all dataframe columns for consistent matching
+        atm_df, chq_df, hold_df = _ux_read_helper_sheets(xls, excel_engine)
         tx_df.columns = normalize_columns(tx_df)
-        if not atm_df.empty:
-            atm_df.columns = normalize_columns(atm_df)
-        if not chq_df.empty:
-            chq_df.columns = normalize_columns(chq_df)
-        if not hold_df.empty:
-            hold_df.columns = normalize_columns(hold_df)
 
         # DEBUG: Log all columns in Excel
         logger.debug("[UPLOAD DEBUG] All columns in 'Money Transfer to' sheet:")
@@ -2651,242 +3118,16 @@ def upload_excel():
         if not tx_df.empty:
             logger.debug(f"[UPLOAD DEBUG] First row data present. Columns: {list(tx_df.columns)}")
 
-        def clean_amount(value):
-            if pd.isna(value):
-                return 0.0
-            try:
-                return float(str(value).replace(",", "").strip())
-            except Exception:
-                return 0.0
-
-        def clean_location(value):
-            """Normalize ATM location strings and strip common prefixes."""
-            if pd.isna(value) or value is None:
-                return None
-            s = str(value).strip()
-            prefixes = [
-                "Place of ATM :-",
-                "Place of ATM :",
-                "Place/Location of ATM :",
-                "Place/Location of ATM",
-                "Place / Location of ATM",
-                "Place of ATM",
-                "Place/Location",
-            ]
-            for p in prefixes:
-                if s.lower().startswith(p.lower()):
-                    s = s[len(p) :].strip(" :-")
-                    break
-            return s or None
-
-        def clean_bank_name(value):
-            """Clean bank name by removing HTML tags and truncating to 100 characters."""
-            if pd.isna(value) or value is None:
-                return ""
-            # Convert to string and strip whitespace
-            s = str(value).strip()
-            # Remove HTML tags (e.g., <hr/>, <br/>, etc.)
-            s = re.sub(r"<[^>]+>", "", s)
-            # Replace multiple spaces with single space
-            s = re.sub(r"\s+", " ", s)
-            # Strip again after HTML removal
-            s = s.strip()
-            # Truncate to 100 characters (column size limit)
-            if len(s) > 100:
-                s = s[:100]
-            return s
-
-        def safe_txn_id(val):
-            if pd.isna(val) or val is None:
-                return ""
-            s = str(val).strip()
-            if re.fullmatch(r"\d+\.0", s):
-                s = s[:-2]
-            if re.fullmatch(r"\d+(\.\d+)?e\+\d+", s, flags=re.IGNORECASE):
-                try:
-                    num = pd.to_numeric(val, errors="coerce")
-                    if pd.notna(num):
-                        s = f"{int(num):d}"
-                except Exception:
-                    pass
-            return s
-
-        def get_first_value(df, columns):
-            """Return first non-empty value for given column names from df."""
-            if df.empty:
-                return None
-            for col in columns:
-                if col in df.columns:
-                    val = df.iloc[0].get(col)
-                    if pd.notna(val) and str(val).strip():
-                        return str(val).strip()
-            return None
-
-
-        def _txn_id_from_cols(row, cols):
-            """Return the first valid txn id found across `cols` (present in row)."""
-            for col in cols:
-                if col in row.index:
-                    s = safe_txn_id(row.get(col, ""))
-                    if s:
-                        return s
-            return ""
-
-        def get_txn_id_from_row(row, utr2_col=None):
-            """Extract Transaction ID / UTR Number2 from a row."""
-            # Detected column first, then known exact variants.
-            primary = ([utr2_col] if utr2_col else []) + list(UTR_TXN_ID_VARIANTS)
-            s = _txn_id_from_cols(row, primary)
-            if s:
-                return s
-
-            # Fuzzy: columns mentioning UTR + (number2 / ends-with-2) + (transaction/txn/id).
-            def _is_fuzzy(col):
-                nc = norm(col)
-                has_number2 = (UTR_FUZZY_NUMBER2 in nc) or ("number2" in nc) or nc.endswith(" 2")
-                return "utr" in nc and has_number2 and any(x in nc for x in ("transaction", "txn", "id"))
-
-            s = _txn_id_from_cols(row, [c for c in row.index if _is_fuzzy(c)])
-            if s:
-                return s
-
-            # Last resort: any column with both "utr" and "number".
-            last = [c for c in row.index if "utr" in norm(c) and "number" in norm(c)]
-            return _txn_id_from_cols(row, last)
-
-        def find_utr2_column(columns):
-            """Find the 'Transaction ID / UTR Number2' column among various possible names."""
-            # First, try exact matches
-            exact_matches = UTR_COLUMN_VARIANTS
-            for col in columns:
-                if col in exact_matches:
-                    logger.debug(f"[FIND_UTR2] Exact match found: {col}")
-                    return col
-
-            # Then try fuzzy matching with normalized names
-            known_normalized = [
-                "transaction id utr number2",
-                "transaction id utr number 2",
-                "transaction id  utr number2",
-                "transaction id  utr number 2",
-                "transaction id number2",
-                "transaction id utr",
-                "txn id utr number2",
-                "txn id utr number 2",
-                "txn id utr",
-                "utr number2",
-                "utr number 2",
-            ]
-
-            normalized_map = {col: norm(col) for col in columns}
-            for col, nc in normalized_map.items():
-                if nc in known_normalized:
-                    logger.debug(f"[FIND_UTR2] Normalized match found: '{col}' -> '{nc}'")
-                    return col
-
-            # Final fallback: Look for columns with all required components
-            for col, nc in normalized_map.items():
-                has_utr = "utr" in nc
-                has_number2 = (UTR_FUZZY_NUMBER2 in nc) or ("number2" in nc) or nc.endswith(" 2")
-                has_txn_id = any(x in nc for x in ["transaction", "txn", "id"])
-
-                if has_utr and has_number2 and has_txn_id:
-                    logger.debug(f"[FIND_UTR2] Fuzzy pattern match found: '{col}' -> '{nc}'")
-                    return col
-
-            # Try ANY column with UTR in name
-            for col, nc in normalized_map.items():
-                if "utr" in nc and "number" in nc:
-                    logger.debug(f"[FIND_UTR2] Fallback match (UTR + Number): '{col}' -> '{nc}'")
-                    return col
-
-            logger.debug(f"[FIND_UTR2] No match found. Available normalized columns: {list(normalized_map.values())}")
-            return None
-
         utr2_col = find_utr2_column(tx_df.columns)
         logger.debug(f"[UPLOAD] Excel columns in 'Money Transfer to': {list(tx_df.columns)}")
         logger.debug(f"[UPLOAD] Detected UTR2 column: {utr2_col}")
 
-        # Performance: pre-index the ATM / cheque / hold sheets ONCE, keyed by the
-        # account number (and, for holds, the txn id). The previous code re-filtered
-        # the entire sheet inside the per-row loop (`df[df[col].astype(str)...] == x`),
-        # which is O(rows × sheet) and re-stringifies the whole column every iteration —
-        # Resolve target columns for main tx_df sheet
-        col_ack = find_ack_no_column(tx_df.columns)
-        if not col_ack:
-            raise ValueError("Column 'Acknowledgement No.' not found in the worksheet.")
-
-        col_to_acc = find_column_by_variants(tx_df.columns, COL_ACCOUNT_NO, [COL_ACCOUNT_NO, "Account No.", "Account Number", "To Account", "Beneficiary Account", "To Acc", "Acc No", "Beneficiary Acc", "Destination Account"])
-        col_from_acc = find_column_by_variants(tx_df.columns, COL_ACCOUNT_NO_FULL, [COL_ACCOUNT_NO_FULL, "From Account", "Source Account", "Sender Account", "From Acc", "Sender Acc", "Account No./ Wallet /PG/PA Id", "Account No. / (Wallet /PG/PA) Id"])
-        col_amount = find_column_by_variants(tx_df.columns, COL_TXN_AMOUNT, [COL_TXN_AMOUNT, "Amount", "Txn Amount", "Transfer Amount", "Value", "Amt", "Transaction Amount (INR)", "Amount (INR)"])
-        col_bank = find_column_by_variants(tx_df.columns, "Bank/FIs", ["Bank/FIs", "Bank", "Bank Name", "Financial Institution", "FI", "Bank/FI"])
-        col_layer = find_column_by_variants(tx_df.columns, "Layer", ["Layer", "Layer No", "Layer Number"])
-        col_ifsc = find_column_by_variants(tx_df.columns, COL_IFSC, [COL_IFSC, "IFSC", "Ifsc_Code", "Bank IFSC", "IFSC Code"])
-        col_date = find_column_by_variants(tx_df.columns, COL_TXN_DATE, [COL_TXN_DATE, "Date", "Txn Date", "Transaction_Date", "Date of Transaction", "Transaction Date & Time"])
-        col_disputed = find_column_by_variants(tx_df.columns, COL_DISPUTED, [COL_DISPUTED, "Disputed Amt", "Disputed_Amount", "Lien Amount", "Disputed Amount (INR)"])
-        col_action = find_column_by_variants(tx_df.columns, "Action Taken By bank", ["Action Taken By bank", "Action Taken", "Action", "Status", "Action Taken By bank/FI", "Action Taken By bank/FIs"])
-
-        # Helper to find Account column in helper sheets
-        def find_acc_col_in_helper(df):
-            if df.empty:
-                return None
-            return find_column_by_variants(
-                df.columns,
-                COL_ACCOUNT_NO_FULL,
-                [COL_ACCOUNT_NO_FULL, "Account No./ Wallet /PG/PA Id", COL_ACCOUNT_NO, "Account No.", "Account Number", "From Account", "Source Account"]
-            )
-
-        # ATM column mapping
-        atm_id_col = find_column_by_variants(atm_df.columns, "ATM ID", ["ATM ID", "ATM_ID", "Atm Id"]) if not atm_df.empty else None
-        atm_amount_col = find_column_by_variants(atm_df.columns, COL_WITHDRAWAL, [COL_WITHDRAWAL, "Amount", "Withdrawal Amt", "Withdrawn Amt"]) if not atm_df.empty else None
-        atm_date_col = find_column_by_variants(atm_df.columns, COL_WITHDRAWAL_DT, [COL_WITHDRAWAL_DT, "Date", "Withdrawal Date", "Withdrawal Time"]) if not atm_df.empty else None
-
-        # Cheque column mapping
-        chq_no_col = find_column_by_variants(chq_df.columns, "Cheque No", ["Cheque No", "Cheque No.", "Cheque Number"]) if not chq_df.empty else None
-        chq_amount_col = find_column_by_variants(chq_df.columns, COL_WITHDRAWAL, [COL_WITHDRAWAL, "Amount", "Withdrawal Amt", "Withdrawn Amt"]) if not chq_df.empty else None
-        chq_date_col = find_column_by_variants(chq_df.columns, COL_WITHDRAWAL_DT, [COL_WITHDRAWAL_DT, "Date", "Withdrawal Date", "Withdrawal Time"]) if not chq_df.empty else None
-        chq_ifsc_col = find_column_by_variants(chq_df.columns, COL_IFSC, [COL_IFSC, "IFSC", "Ifsc_Code", "Bank IFSC"]) if not chq_df.empty else None
-
-        # Helper to get string values from DataFrame row/cell safely
-        def get_df_str(df, col, default=""):
-            if not df.empty and col and col in df.columns:
-                val = df.iloc[0][col]
-                return clean_str(val, default)
-            return default
-
-        # the reason a "small" upload felt slow. Now each row is an O(1) dict lookup.
-        def _index_by_account(df):
-            if df.empty:
-                return {}
-            acc_col = find_acc_col_in_helper(df)
-            if not acc_col or acc_col not in df.columns:
-                return {}
-            tmp = df.copy()
-            tmp["_acc_key"] = tmp[acc_col].astype(str).str.strip()
-            # NB: dict(groupby) breaks on pandas >=2.x — a DataFrameGroupBy exposes a
-            # `.keys` attribute (the grouping column name, a str), so dict() treats it
-            # as a mapping and calls that str -> "'str' object is not callable". Build
-            # the {key: group_df} mapping explicitly instead.
-            return {k: v for k, v in tmp.groupby("_acc_key")}
-
-        atm_by_acc = _index_by_account(atm_df)
-        chq_by_acc = _index_by_account(chq_df)
-
-        hold_by_key = {}
-        hold_acc_col = None
-        hold_txn_col = None
-        if not hold_df.empty:
-            hold_acc_col = find_acc_col_in_helper(hold_df)
-            hold_txn_col = find_column_by_variants(
-                hold_df.columns,
-                COL_TRANSACTION_ID_UTR_NUMBER,
-                [COL_TRANSACTION_ID_UTR_NUMBER, "Transaction ID", "UTR Number", "Transaction ID / UTR Number", "Txn ID", "UTR"]
-            )
-            if hold_acc_col and hold_txn_col:
-                _h = hold_df.copy()
-                _h["_acc_key"] = _h[hold_acc_col].astype(str).str.strip()
-                _h["_txn_key"] = _h[hold_txn_col].astype(str).str.strip()
-                hold_by_key = {k: v for k, v in _h.groupby(["_acc_key", "_txn_key"])}
+        # Resolve target columns for the main sheet, plus per-account indexes for
+        # the ATM/cheque/hold sheets (pre-indexed ONCE; the per-row loop then does
+        # O(1) dict lookups instead of re-filtering whole sheets).
+        cols = _ux_tx_cols(tx_df)
+        maps = _ux_helper_maps(atm_df, chq_df, hold_df)
+        col_layer = cols["layer"]
 
         # Sort tx_df by Layer first so transactions are processed and added in order of layer
         if col_layer in tx_df.columns:
@@ -2899,123 +3140,31 @@ def upload_excel():
         _EMPTY_DF = pd.DataFrame()
         transactions = []
 
-        # Resolve STATE + CITY (district proxy) for every UNIQUE IFSC in ONE pass, then
-        # apply the mapping to all rows below. This replaces the lazy per-graph-view
-        # ThreadPoolExecutor as the primary path, so analytics never sees NULL state.
-        from ifsc_utils import get_state_city as _get_state_city
-
-        _uniq_ifscs = {clean_str(v) for v in tx_df[col_ifsc].dropna().unique()} if col_ifsc else set()
-        _ifsc_state_city = {}
-        for _if in _uniq_ifscs:
-            if _if:
-                _st, _ct = _get_state_city(_if)
-                _ifsc_state_city[_if] = (normalise_state(_st), normalise_city(_ct))
+        # Resolve STATE + CITY (district proxy) for every UNIQUE IFSC in ONE pass
+        _ifsc_state_city = _ux_ifsc_state_city(tx_df, cols["ifsc"])
 
         txn_id_counts = {"found": 0, "missing": 0}
         skipped_rows = []
+        ctx = {
+            "cols": cols,
+            "maps": maps,
+            "utr2_col": utr2_col,
+            "hold_df": hold_df,
+            "ifsc_state_city": _ifsc_state_city,
+            "upload_id": uploaded_file.id,
+            "empty_df": _EMPTY_DF,
+            "ack_no": None,
+        }
         for idx, (_, row) in enumerate(tx_df.iterrows()):
             try:
-                ack_no = _canon_ack(clean_str(row.get(col_ack)))
+                ack_no = _canon_ack(clean_str(row.get(cols["ack"])))
                 if not ack_no:
                     # Skip empty acknowledgment rows but don't count them as errors
                     continue
+                ctx["ack_no"] = ack_no
 
-                acc_to = clean_str(row.get(col_to_acc))
-                extracted_txn_id = get_txn_id_from_row(row, utr2_col)
-                atm_info = atm_by_acc.get(acc_to, _EMPTY_DF)
-                chq_info = chq_by_acc.get(acc_to, _EMPTY_DF)
-                hold_info = (
-                    hold_by_key.get((acc_to, extracted_txn_id), _EMPTY_DF) if extracted_txn_id else _EMPTY_DF
-                )
-                if extracted_txn_id:
-                    txn_id_counts["found"] += 1
-                    if idx < 2:  # Log first 2 rows with txn_id
-                        logger.debug(f"[UPLOAD] Row {idx}: ACK={ack_no}, TXN_ID={extracted_txn_id}")
-                else:
-                    txn_id_counts["missing"] += 1
-                    if idx < 2:  # Log first 2 rows without txn_id
-                        logger.debug(f"[UPLOAD] Row {idx}: ACK={ack_no}, TXN_ID=EMPTY")
-                        # Debug: log what's in the row related to UTR/Transaction
-                        for col in row.index:
-                            if "utr" in col.lower() or "transaction" in col.lower() or "txn" in col.lower():
-                                logger.debug(f"  -> {col}: [REDACTED]")
-
-                # Validate before creating transaction
-                from_account = clean_str(row.get(col_from_acc))
-                to_account = acc_to  # Already stripped and extracted above
-                raw_amount = row.get(col_amount)
-                cleaned_amount = clean_amount(raw_amount)
-
-                if not validate_account_number(from_account):
-                    raise ValueError(f"Invalid from_account: {from_account}")
-
-                if not validate_account_number(to_account):
-                    raise ValueError(f"Invalid to_account: {to_account}")
-
-                if not validate_amount(cleaned_amount):
-                    raise ValueError(f"Invalid amount: {cleaned_amount}")
-
-                transaction = Transaction(
-                    layer=int(row.get(col_layer, 0)) if row.get(col_layer) is not None else 0,
-                    from_account=from_account,
-                    to_account=to_account,
-                    account_number=to_account,
-                    ack_no=ack_no,
-                    bank_name=clean_bank_name(row.get(col_bank)),
-                    ifsc_code=clean_str(row.get(col_ifsc)),
-                    state=_ifsc_state_city.get(clean_str(row.get(col_ifsc)), ("UNKNOWN", "UNKNOWN"))[0],
-                    city=_ifsc_state_city.get(clean_str(row.get(col_ifsc)), ("UNKNOWN", "UNKNOWN"))[1],
-                    txn_date=clean_str(row.get(col_date)),
-                    txn_id=extracted_txn_id,
-                    amount=cleaned_amount,
-                    disputed_amount=clean_amount(row.get(col_disputed)),
-                    action_taken=clean_str(row.get(col_action)),
-                    atm_id=get_df_str(atm_info, atm_id_col) if not atm_info.empty else None,
-                    atm_withdraw_amount=clean_amount(get_df_str(atm_info, atm_amount_col)) if not atm_info.empty else None,
-                    atm_withdraw_date=get_df_str(atm_info, atm_date_col) if not atm_info.empty else None,
-                    atm_location=clean_location(
-                        get_first_value(
-                            atm_info,
-                            [
-                                "ATM Location",
-                                "Location",
-                                "ATM Location / City",
-                                "ATM Address",
-                                "ATM Location/City",
-                                "Place/Location of ATM",
-                                "Place / Location of ATM",
-                            ],
-                        )
-                    ),
-                    cheque_no=get_df_str(chq_info, chq_no_col) if not chq_info.empty else None,
-                    cheque_withdraw_amount=clean_amount(get_df_str(chq_info, chq_amount_col))
-                    if not chq_info.empty
-                    else None,
-                    cheque_withdraw_date=get_df_str(chq_info, chq_date_col) if not chq_info.empty else None,
-                    cheque_ifsc=get_df_str(chq_info, chq_ifsc_col) if not chq_info.empty else None,
-                    put_on_hold_txn_id=get_df_str(hold_info, hold_txn_col)
-                    if not hold_info.empty
-                    else None,
-                    put_on_hold_date=get_df_str(hold_info, find_column_by_variants(hold_df.columns, "Put on hold Date", ["Put on hold Date", "Hold Date", "Put On Hold Date & Time"])) if not hold_info.empty else None,
-                    put_on_hold_amount=clean_amount(get_df_str(hold_info, find_column_by_variants(hold_df.columns, "Put on hold Amount", ["Put on hold Amount", "Hold Amount", "Put On Hold Amt"])))
-                    if not hold_info.empty
-                    else None,
-                    upload_id=uploaded_file.id,
-                )
-
-                # Restore saved refund details if any (Persistent POH Data)
-                if transaction.put_on_hold_txn_id:
-                    poh_details = POHRefundDetails.query.filter_by(
-                        ack_no=transaction.ack_no, txn_id=transaction.put_on_hold_txn_id
-                    ).first()
-                    if poh_details:
-                        transaction.court_order_date = poh_details.court_order_date
-                        transaction.refund_status = poh_details.refund_status
-                        transaction.refund_amount = poh_details.refund_amount
-                        # If this upload's hold sheet didn't carry the amount, restore
-                        # the persisted one so a re-upload can't zero it out.
-                        if not transaction.put_on_hold_amount and poh_details.put_on_hold_amount is not None:
-                            transaction.put_on_hold_amount = poh_details.put_on_hold_amount
+                transaction, extracted_txn_id = _ux_build_transaction(row, ctx)
+                _ux_log_txn_id(idx, ack_no, extracted_txn_id, row, txn_id_counts)
 
                 # Use savepoint to isolate database write constraint issues
                 with db.session.begin_nested():
@@ -3050,50 +3199,8 @@ def upload_excel():
         else:
             flash(f"Uploaded {_total_rows} rows — saved {_saved} transactions.", "success")
 
-        # ── Per-officer isolation: register a Complaint per ACK so the uploader
-        #    (and any admin-assigned officer) can see/access this case. Without it,
-        #    check_case_access() and available_ack_nos() treat the case as nobody's.
-        #    Get-or-create; never clobber an admin's manual reassignment.
-        try:
-            for _ack in acknos_in_excel:
-                _ack_s = _canon_ack(_ack)
-                if not _ack_s:
-                    continue
-                _c = Complaint.query.filter_by(ack_no=_ack_s).first()
-                # Determine the owning admin: admins own their own cases directly;
-                # officers' cases belong to their managing admin.
-                _owner_admin = (
-                    current_user.id
-                    if is_admin()
-                    else getattr(current_user, "admin_id", None)
-                )
-                if not _c:
-                    db.session.add(
-                        Complaint(
-                            ack_no=_ack_s,
-                            file_name=filename,
-                            uploaded_by=current_user.id,
-                            assigned_to=current_user.id,
-                            upload_time=datetime.now(timezone.utc),
-                            owner_admin_id=_owner_admin,
-                        )
-                    )
-                else:
-                    _c.file_name = filename
-                    # Same ACK re-uploaded (e.g. the bank sent an updated Excel): refresh
-                    # the upload date so the case reflects when it was last updated. The
-                    # refund status lives in POHRefundDetails and is left untouched.
-                    _c.upload_time = datetime.now(timezone.utc)
-                    if _c.uploaded_by is None:
-                        _c.uploaded_by = current_user.id
-                    if _c.assigned_to is None:
-                        _c.assigned_to = current_user.id
-                    if _c.owner_admin_id is None:
-                        _c.owner_admin_id = _owner_admin
-            db.session.commit()
-        except Exception as _ce:
-            db.session.rollback()
-            logger.exception(f"Failed to register complaint rows for upload {filename}: {_ce}")
+        # ── Per-officer isolation: register a Complaint per ACK (get-or-create)
+        _ux_register_complaints(acknos_in_excel, filename)
 
         logger.info(
             f"[UPLOAD] Txn ID extraction summary: Found={txn_id_counts['found']}, Missing={txn_id_counts['missing']}"
@@ -3348,99 +3455,110 @@ def _find_graph_node(n, target):
     return None
 
 
+# Fix: SonarCloud python:S3776 — _build_graph_hierarchy split into one helper per
+# concern (hold dict, layer-1 parent, child dict, attach); output is identical.
+def _hold_info_dict(t):
+    if not t.put_on_hold_txn_id:
+        return None
+    return {
+        "txn_id": t.put_on_hold_txn_id,
+        "amount": t.put_on_hold_amount,
+        "date": t.put_on_hold_date,
+        "court_order_date": t.court_order_date,
+        "refund_status": t.refund_status,
+        "refund_amount": t.refund_amount,
+    }
+
+
+def _layer1_parent(root, t):
+    parent = next((c for c in root["children"] if c["name"] == t.from_account), None)
+    if not parent:
+        parent = {
+            "name": t.from_account,
+            "children": [],
+            "kyc_name": t.kyc_name,
+            "kyc_aadhar": t.kyc_aadhar,
+            "kyc_mobile": t.kyc_mobile,
+            "kyc_address": t.kyc_address,
+            "action": t.action_taken,
+        }
+        root["children"].append(parent)
+    return parent
+
+
+def _graph_child_dict(t, from_to_map, from_layer_map):
+    # ✅ calculate total amount of all transactions between parent → child
+    return {
+        "name": t.to_account,
+        "children": [],
+        "layer": from_layer_map.get(t.to_account, t.layer),
+        "ack": t.ack_no,
+        "bank": t.bank_name,
+        "ifsc": t.ifsc_code,
+        "date": t.txn_date,
+        "txid": (
+            t.txn_id
+            or next(
+                (
+                    tx.get("txn_id")
+                    for tx in from_to_map[t.from_account][t.to_account]
+                    if tx.get("txn_id")
+                ),
+                None,
+            )
+        ),
+        "amt": str(t.amount),
+        "disputed": str(t.disputed_amount),
+        "action": t.action_taken,
+        "state": t.state if t.state and t.state != "Unknown" else (t.ifsc_code or "Unknown State"),
+        "atm_info": {
+            "atm_id": t.atm_id,
+            "amount": t.atm_withdraw_amount,
+            "date": t.atm_withdraw_date,
+            "location": t.atm_location,
+        }
+        if t.atm_id
+        else None,
+        "cheque_info": {
+            "cheque_no": t.cheque_no,
+            "amount": t.cheque_withdraw_amount,
+            "date": t.cheque_withdraw_date,
+            "ifsc": t.cheque_ifsc,
+        }
+        if t.cheque_no
+        else None,
+        "hold_info": _hold_info_dict(t),
+        "kyc_name": t.kyc_name,
+        "kyc_aadhar": t.kyc_aadhar,
+        "kyc_mobile": t.kyc_mobile,
+        "kyc_address": t.kyc_address,
+        # ✅ Keep all individual transactions for popup
+        "transactions_from_parent": from_to_map[t.from_account][t.to_account],
+    }
+
+
+def _attach_graph_child(parent, t, from_to_map, from_layer_map):
+    existing = next((c for c in parent["children"] if c["name"] == t.to_account), None)
+    if not existing:
+        parent["children"].append(_graph_child_dict(t, from_to_map, from_layer_map))
+        return
+    # First-write-wins above means a hold carried by a LATER transaction
+    # to the same to_account is otherwise invisible. Backfill the hold
+    # onto the existing node when it doesn't already carry one.
+    if t.put_on_hold_txn_id and not existing.get("hold_info"):
+        existing["hold_info"] = _hold_info_dict(t)
+
+
 def _build_graph_hierarchy(rows, from_to_map, from_layer_map):
     root = {"name": "Flow", "children": []}
     for t in rows:
         if t.layer == 1:
-            parent = next((c for c in root["children"] if c["name"] == t.from_account), None)
-            if not parent:
-                parent = {
-                    "name": t.from_account,
-                    "children": [],
-                    "kyc_name": t.kyc_name,
-                    "kyc_aadhar": t.kyc_aadhar,
-                    "kyc_mobile": t.kyc_mobile,
-                    "kyc_address": t.kyc_address,
-                    "action": t.action_taken,
-                }
-                root["children"].append(parent)
+            parent = _layer1_parent(root, t)
         else:
             parent = _find_graph_node(root, t.from_account)
 
         if parent:
-            existing = next((c for c in parent["children"] if c["name"] == t.to_account), None)
-            if not existing:
-                # ✅ calculate total amount of all transactions between parent → child
-                child = {
-                    "name": t.to_account,
-                    "children": [],
-                    "layer": from_layer_map.get(t.to_account, t.layer),
-                    "ack": t.ack_no,
-                    "bank": t.bank_name,
-                    "ifsc": t.ifsc_code,
-                    "date": t.txn_date,
-                    "txid": (
-                        t.txn_id
-                        or next(
-                            (
-                                tx.get("txn_id")
-                                for tx in from_to_map[t.from_account][t.to_account]
-                                if tx.get("txn_id")
-                            ),
-                            None,
-                        )
-                    ),
-                    "amt": str(t.amount),
-                    "disputed": str(t.disputed_amount),
-                    "action": t.action_taken,
-                    "state": t.state if t.state and t.state != "Unknown" else (t.ifsc_code or "Unknown State"),
-                    "atm_info": {
-                        "atm_id": t.atm_id,
-                        "amount": t.atm_withdraw_amount,
-                        "date": t.atm_withdraw_date,
-                        "location": t.atm_location,
-                    }
-                    if t.atm_id
-                    else None,
-                    "cheque_info": {
-                        "cheque_no": t.cheque_no,
-                        "amount": t.cheque_withdraw_amount,
-                        "date": t.cheque_withdraw_date,
-                        "ifsc": t.cheque_ifsc,
-                    }
-                    if t.cheque_no
-                    else None,
-                    "hold_info": {
-                        "txn_id": t.put_on_hold_txn_id,
-                        "amount": t.put_on_hold_amount,
-                        "date": t.put_on_hold_date,
-                        "court_order_date": t.court_order_date,
-                        "refund_status": t.refund_status,
-                        "refund_amount": t.refund_amount,
-                    }
-                    if t.put_on_hold_txn_id
-                    else None,
-                    "kyc_name": t.kyc_name,
-                    "kyc_aadhar": t.kyc_aadhar,
-                    "kyc_mobile": t.kyc_mobile,
-                    "kyc_address": t.kyc_address,
-                    # ✅ Keep all individual transactions for popup
-                    "transactions_from_parent": from_to_map[t.from_account][t.to_account],
-                }
-                parent["children"].append(child)
-            else:
-                # First-write-wins above means a hold carried by a LATER transaction
-                # to the same to_account is otherwise invisible. Backfill the hold
-                # onto the existing node when it doesn't already carry one.
-                if t.put_on_hold_txn_id and not existing.get("hold_info"):
-                    existing["hold_info"] = {
-                        "txn_id": t.put_on_hold_txn_id,
-                        "amount": t.put_on_hold_amount,
-                        "date": t.put_on_hold_date,
-                        "court_order_date": t.court_order_date,
-                        "refund_status": t.refund_status,
-                        "refund_amount": t.refund_amount,
-                    }
+            _attach_graph_child(parent, t, from_to_map, from_layer_map)
 
     return root
 
@@ -4035,6 +4153,45 @@ def save_kyc():
         return jsonify({"status": "error", "message": "Internal error while saving. See server log."}), 500
 
 
+# Fix: SonarCloud python:S3776 — field validation/assignment and POH persistence
+# extracted from save_hold_refund; responses and side effects are identical.
+def _apply_hold_refund_fields(txn, data):
+    """Validate + assign court/refund fields on the transaction. Returns an error
+    (json_response, status) tuple or None."""
+    court_order_date = sanitize_text(data.get("court_order_date"), 20)
+    refund_status = sanitize_text(data.get("refund_status"), 50)
+    if not validate_court_order_date(court_order_date):
+        return jsonify({"status": "error", "message": "Invalid court order date."}), 400
+    if refund_status not in ALLOWED_REFUND_STATUSES:
+        return jsonify({"status": "error", "message": "Invalid refund status."}), 400
+    txn.court_order_date = court_order_date or None
+    txn.refund_status = refund_status or None
+
+    refund_amount_raw = data.get("refund_amount")
+    try:
+        txn.refund_amount = float(refund_amount_raw) if refund_amount_raw not in (None, "") else None
+    except (TypeError, ValueError):
+        logger.exception(f"Invalid refund amount: {_safe_log(refund_amount_raw)}")
+        return jsonify({"status": "error", "message": "Invalid refund amount"}), 400
+    return None
+
+
+def _persist_poh_details(txn, ack_no, hold_txn_id):
+    """Update or Create POHRefundDetails for persistence."""
+    poh_details = POHRefundDetails.query.filter_by(ack_no=ack_no, txn_id=hold_txn_id).first()
+    if not poh_details:
+        poh_details = POHRefundDetails(ack_no=ack_no, txn_id=hold_txn_id)
+        db.session.add(poh_details)
+
+    poh_details.court_order_date = txn.court_order_date
+    poh_details.refund_status = txn.refund_status
+    poh_details.refund_amount = txn.refund_amount
+    # Persist the hold amount so a later re-upload can restore it; never clobber
+    # a stored value with a null.
+    if txn.put_on_hold_amount is not None:
+        poh_details.put_on_hold_amount = txn.put_on_hold_amount
+
+
 @app.route("/save_hold_refund", methods=["POST"])
 @login_required
 def save_hold_refund():
@@ -4063,35 +4220,11 @@ def save_hold_refund():
             logger.error(f"Put-on-hold transaction not found for ack={ack_no}, id={hold_txn_id}")
             return jsonify({"status": "error", "message": "Put-on-hold transaction not found"}), 404
 
-        court_order_date = sanitize_text(data.get("court_order_date"), 20)
-        refund_status = sanitize_text(data.get("refund_status"), 50)
-        if not validate_court_order_date(court_order_date):
-            return jsonify({"status": "error", "message": "Invalid court order date."}), 400
-        if refund_status not in ALLOWED_REFUND_STATUSES:
-            return jsonify({"status": "error", "message": "Invalid refund status."}), 400
-        txn.court_order_date = court_order_date or None
-        txn.refund_status = refund_status or None
+        field_error = _apply_hold_refund_fields(txn, data)
+        if field_error is not None:
+            return field_error
 
-        refund_amount_raw = data.get("refund_amount")
-        try:
-            txn.refund_amount = float(refund_amount_raw) if refund_amount_raw not in (None, "") else None
-        except (TypeError, ValueError):
-            logger.exception(f"Invalid refund amount: {_safe_log(refund_amount_raw)}")
-            return jsonify({"status": "error", "message": "Invalid refund amount"}), 400
-
-        # Update or Create POHRefundDetails for persistence
-        poh_details = POHRefundDetails.query.filter_by(ack_no=ack_no, txn_id=hold_txn_id).first()
-        if not poh_details:
-            poh_details = POHRefundDetails(ack_no=ack_no, txn_id=hold_txn_id)
-            db.session.add(poh_details)
-
-        poh_details.court_order_date = txn.court_order_date
-        poh_details.refund_status = txn.refund_status
-        poh_details.refund_amount = txn.refund_amount
-        # Persist the hold amount so a later re-upload can restore it; never clobber
-        # a stored value with a null.
-        if txn.put_on_hold_amount is not None:
-            poh_details.put_on_hold_amount = txn.put_on_hold_amount
+        _persist_poh_details(txn, ack_no, hold_txn_id)
 
         db.session.commit()
         log_usage(
@@ -4107,11 +4240,9 @@ def save_hold_refund():
         return jsonify({"status": "error", "message": "Internal error while saving. See server log."}), 500
 
 
-def _mrm_to_dict(row, ack_no=None, txn_id=None):
-    """Serialise an MRMTracking row (or None) into the shape the graph "Status of MRM"
-    control and the read-only timeline consume: per-stage label/date/done, the refund
-    info, the latest completed stage and the next actionable stage. When ack_no/txn_id
-    are supplied, also include the who/what/when audit trail from MRMStatusLog."""
+# Fix: SonarCloud python:S3776 — steps and audit serialisation extracted from _mrm_to_dict
+def _mrm_steps_list(row):
+    """Per-stage label/date/done list plus the latest completed stage index."""
     steps = []
     latest = 0
     for i, label in enumerate(MRM_STEPS, start=1):
@@ -4120,6 +4251,37 @@ def _mrm_to_dict(row, ack_no=None, txn_id=None):
         if done:
             latest = i
         steps.append({"index": i, "label": label, "date": date or "", "done": done})
+    return steps, latest
+
+
+def _mrm_audit_list(ack_no, txn_id):
+    """The who/what/when audit trail rows from MRMStatusLog, serialised."""
+    logs = (
+        MRMStatusLog.query.filter_by(ack_no=str(ack_no).strip(), txn_id=str(txn_id).strip())
+        .order_by(MRMStatusLog.step.asc(), MRMStatusLog.created_at.asc())
+        .all()
+    )
+    return [
+        {
+            "step": g.step,
+            "label": g.step_label,
+            "date_completed": g.date_completed or "",
+            "refund_type": g.refund_type or "",
+            "refund_amount": g.refund_amount,
+            "performed_by": g.performed_by or "",
+            "performed_role": g.performed_role or "",
+            "recorded_at": (to_ist(g.created_at).strftime("%Y-%m-%d %H:%M") + " IST") if g.created_at else "",
+        }
+        for g in logs
+    ]
+
+
+def _mrm_to_dict(row, ack_no=None, txn_id=None):
+    """Serialise an MRMTracking row (or None) into the shape the graph "Status of MRM"
+    control and the read-only timeline consume: per-stage label/date/done, the refund
+    info, the latest completed stage and the next actionable stage. When ack_no/txn_id
+    are supplied, also include the who/what/when audit trail from MRMStatusLog."""
+    steps, latest = _mrm_steps_list(row)
     out = {
         "steps": steps,
         "latest_step": latest,
@@ -4131,24 +4293,7 @@ def _mrm_to_dict(row, ack_no=None, txn_id=None):
         "refund_amount": (row.refund_amount if row else None),
     }
     if ack_no is not None and txn_id is not None:
-        logs = (
-            MRMStatusLog.query.filter_by(ack_no=str(ack_no).strip(), txn_id=str(txn_id).strip())
-            .order_by(MRMStatusLog.step.asc(), MRMStatusLog.created_at.asc())
-            .all()
-        )
-        out["audit"] = [
-            {
-                "step": g.step,
-                "label": g.step_label,
-                "date_completed": g.date_completed or "",
-                "refund_type": g.refund_type or "",
-                "refund_amount": g.refund_amount,
-                "performed_by": g.performed_by or "",
-                "performed_role": g.performed_role or "",
-                "recorded_at": (to_ist(g.created_at).strftime("%Y-%m-%d %H:%M") + " IST") if g.created_at else "",
-            }
-            for g in logs
-        ]
+        out["audit"] = _mrm_audit_list(ack_no, txn_id)
     return out
 
 
@@ -4223,15 +4368,20 @@ def _mrm_step_guard(row, step, date):
         return jsonify({"status": "error", "message": f"Step {step} is already recorded."}), 409
     if step > 1 and not getattr(row, f"step{step - 1}"):
         return jsonify({"status": "error", "message": f"Complete step {step - 1} before step {step}."}), 409
+    return _mrm_chronology_error(row, step, date)
 
+
+# Fix: SonarCloud python:S3776 — chronological checks extracted from _mrm_step_guard
+def _mrm_chronology_error(row, step, date):
     new_d = _mrm_parse_date(date)
-    if new_d is not None:
-        prev_d = _mrm_parse_date(getattr(row, f"step{step - 1}")) if step > 1 else None
-        if prev_d and new_d < prev_d:
-            return jsonify({"status": "error", "message": f"Date cannot be earlier than step {step - 1} ({prev_d.isoformat()})."}), 400
-        next_d = _mrm_parse_date(getattr(row, f"step{step + 1}")) if step < len(MRM_STEPS) else None
-        if next_d and new_d > next_d:
-            return jsonify({"status": "error", "message": f"Date cannot be later than step {step + 1} ({next_d.isoformat()})."}), 400
+    if new_d is None:
+        return None
+    prev_d = _mrm_parse_date(getattr(row, f"step{step - 1}")) if step > 1 else None
+    if prev_d and new_d < prev_d:
+        return jsonify({"status": "error", "message": f"Date cannot be earlier than step {step - 1} ({prev_d.isoformat()})."}), 400
+    next_d = _mrm_parse_date(getattr(row, f"step{step + 1}")) if step < len(MRM_STEPS) else None
+    if next_d and new_d > next_d:
+        return jsonify({"status": "error", "message": f"Date cannot be later than step {step + 1} ({next_d.isoformat()})."}), 400
     return None
 
 
@@ -4523,6 +4673,473 @@ def generate_letter_pdf():
         return jsonify({"error": MSG_DOC_GENERATION_ERROR}), 500
 
 
+# Fix: SonarCloud python:S8786 — same acceptance as the old ^[^@\s]+@[^@\s]+\.[^@\s]+$
+# regex, but via string partitioning so there is no regex backtracking at all.
+def _plausible_email(addr):
+    if not addr or any(ch.isspace() for ch in addr):
+        return False
+    local, sep, domain = addr.partition("@")
+    if not sep or not local or "@" in domain:
+        return False
+    head, dot, tail = domain.rpartition(".")
+    return bool(dot and head and tail)
+
+
+# Fix: SonarCloud python:S3776 — generate_letter_docx (complexity 268) is decomposed
+# below: contact validation, currency formatting, the three transaction-grouping modes
+# and the DOCX rendering (as _LetterDocxBatch). All logic is verbatim from the old
+# inline blocks; only the structure changed.
+def _validate_officer_contact(data):
+    """Validate the officer's contact details before they are written into an
+    official letter to a bank. A malformed email or phone in a legal notice is
+    not acceptable, so reject bad input (when provided) and normalise the phone
+    (in place on data['officer_phone']). Returns an error tuple or None."""
+    _officer_email = (data.get("officer_email") or "").strip()
+    _officer_phone_raw = (data.get("officer_phone") or "").strip()
+    if _officer_email and not _plausible_email(_officer_email):
+        return jsonify({"error": "Please enter a valid email address for the officer."}), 400
+    if _officer_phone_raw and _officer_phone_raw != "<Phone>":
+        _phone_digits = re.sub(r"[\s\-()]", "", _officer_phone_raw)
+        # Accept a bare 10-digit number by auto-prefixing +91, so a valid number
+        # typed without the country code (or with spaces/dashes) isn't rejected.
+        if re.match(r"^[6-9]\d{9}$", _phone_digits):
+            _phone_digits = "+91" + _phone_digits
+        if not re.match(r"^\+91[6-9]\d{9}$", _phone_digits):
+            return jsonify(
+                {"error": "Please enter a valid 10-digit mobile number (optionally prefixed with +91)."}
+            ), 400
+        data["officer_phone"] = _phone_digits  # clean, normalised number flows into the letter
+    return None
+
+
+def _format_indian_currency(amount):
+    try:
+        amount = float(amount)
+    except (ValueError, TypeError):
+        return "0.00"
+    s = "{:.2f}".format(amount)
+    parts = s.split(".")
+    integer_part = parts[0]
+    if len(integer_part) > 3:
+        last_three = integer_part[-3:]
+        rest = integer_part[:-3]
+        rest_formatted = ""
+        while len(rest) > 2:
+            rest_formatted = "," + rest[-2:] + rest_formatted
+            rest = rest[:-2]
+        rest_formatted = rest + rest_formatted
+        integer_part = rest_formatted + "," + last_three
+    return f"₹{integer_part}"
+
+
+def _formatted_l1_total(l1_txns):
+    """Layer 1 total for this ACK (common for all letters), Indian-formatted."""
+    try:
+        layer_1_total = 0.0
+        if l1_txns:
+            layer_1_total = sum(t.amount for t in l1_txns if t.amount)
+        return _format_indian_currency(layer_1_total)
+    except Exception as e:
+        logger.exception(f"Error calculating layer 1 total: {e}")
+        return "0.00"
+
+
+def _l1_grouped_txn_groups(l1_txns):
+    """Group Layer 1 transactions by (normalised) bank name."""
+    bmap = {}
+    for t in l1_txns:
+        # Robust bank name normalization
+        bname = (t.bank_name or t.ifsc_code or BANK_UNKNOWN).strip().upper()
+        if bname not in bmap:
+            bmap[bname] = []
+        bmap[bname].append(t)
+    txns_groups = list(bmap.values())
+    logger.info(f"Grouped {len(l1_txns)} Layer 1 transactions into {len(txns_groups)} bank groups.")
+    return txns_groups
+
+
+def _poh_expand_upstream(all_txns, txn_map, seed_ids):
+    """BFS upstream from the hold transactions, collecting every txn id on the path."""
+    expanded_ids = set(seed_ids)
+    queue = list(seed_ids)
+    while queue:
+        cur_id = queue.pop(0)
+        cur_txn = txn_map.get(str(cur_id))
+        if not cur_txn:
+            continue
+        parent_acc = cur_txn.from_account
+        if parent_acc:
+            parents = [
+                t
+                for t in all_txns
+                if (t.to_account == parent_acc or t.account_number == parent_acc) and t.txn_id
+            ]
+            for p in parents:
+                pid = str(p.txn_id)
+                if pid not in expanded_ids:
+                    expanded_ids.add(pid)
+                    queue.append(pid)
+    return expanded_ids
+
+
+def _poh_txn_groups(all_txns, account_numbers):
+    txns_groups = []
+    txn_map = {str(t.txn_id): t for t in all_txns if t.txn_id}
+    for acc in account_numbers:
+        poh_txns = [
+            t
+            for t in all_txns
+            if (str(t.account_number or "") == str(acc) or str(t.to_account or "") == str(acc))
+            and t.put_on_hold_txn_id
+        ]
+        seed_ids = {str(t.put_on_hold_txn_id) for t in poh_txns if t.put_on_hold_txn_id}
+        if not seed_ids:
+            continue
+        expanded_ids = _poh_expand_upstream(all_txns, txn_map, seed_ids)
+        expanded_txns = [t for t in all_txns if str(t.txn_id) in expanded_ids]
+        if expanded_txns:
+            grouped = {}
+            for t in expanded_txns:
+                key = t.to_account or t.account_number or t.from_account or "UNKNOWN"
+                grouped.setdefault(key, []).append(t)
+            for _key, tx_list in grouped.items():
+                txns_groups.append({"transactions": tx_list, "folder": acc})
+    return txns_groups
+
+
+def _selected_account_txn_groups(all_txns, account_numbers):
+    # Path-to-Root / explicit account selection (e.g. the green
+    # "Generate Letters (Path to Root)" button). The officer has picked
+    # specific accounts, so generate a suspect-account letter for EACH
+    # selected account FROM THAT ACCOUNT'S OWN real transactions. No
+    # fabrication: an account with no transactions is skipped, and if none
+    # qualify we return a clear message instead of an empty ZIP.
+    txns_groups = []
+    for acc in account_numbers:
+        acc_txns = [
+            t
+            for t in all_txns
+            if str(t.account_number or "") == str(acc)
+            or str(t.to_account or "") == str(acc)
+            or str(t.from_account or "") == str(acc)
+        ]
+        if acc_txns:
+            txns_groups.append({"transactions": acc_txns, "folder": str(acc)})
+    return txns_groups
+
+
+class _LetterDocxBatch:
+    """Renders one DOCX per transaction group straight into the open ZIP."""
+
+    def __init__(self, zf, letter_type, is_poh, is_l1_grouped, context, formatted_l1_total):
+        self.zf = zf
+        self.letter_type = letter_type
+        self.is_poh = is_poh
+        self.is_l1_grouped = is_l1_grouped
+        self.context = context
+        self.formatted_l1_total = formatted_l1_total
+
+    def _letter_facts(self, transactions):
+        account_number_local = (
+            transactions[0].to_account
+            or transactions[0].account_number
+            or transactions[0].from_account
+            or "UNKNOWN"
+        )
+
+        bank_name = BANK_UNKNOWN
+        from_date_local = self.context["letter_date"]
+
+        for t in transactions:
+            if t.bank_name:
+                bank_name = t.bank_name
+                break
+            if t.ifsc_code:
+                bank_name = t.ifsc_code
+
+        if self.is_poh:
+            amount_lost = sum(hold_dedup(transactions).values())
+            dates = [t.put_on_hold_date for t in transactions if t.put_on_hold_date]
+        else:
+            amount_lost = sum(t.amount for t in transactions if t.amount)
+            dates = [t.txn_date for t in transactions if t.txn_date]
+
+        if dates:
+            try:
+                from_date_local = min(dates, key=lambda x: pd.to_datetime(x, dayfirst=True))
+            except Exception:
+                from_date_local = min(dates)
+
+        layer_label = "Unknown layer"
+        for t in transactions:
+            if getattr(t, "layer", None):
+                layer_label = f"{ordinal(t.layer)} layer"
+                break
+
+        try:
+            dt_obj = pd.to_datetime(from_date_local, dayfirst=True)
+            new_month = dt_obj.month - 6
+            new_year = dt_obj.year
+            if new_month <= 0:
+                new_month += 12
+                new_year -= 1
+            dt_minus_6 = dt_obj.replace(year=new_year, month=new_month, day=1)
+            date_minus_6_str = dt_minus_6.strftime("%d-%m-%Y")
+        except Exception:
+            date_minus_6_str = from_date_local
+
+        return {
+            "account": account_number_local,
+            "bank": bank_name,
+            "amount_lost": amount_lost,
+            "from_date": from_date_local,
+            "layer_label": layer_label,
+            "date_minus_6": date_minus_6_str,
+        }
+
+    def _load_template(self):
+        if self.letter_type == "victim":
+            template_name_local = "letter_template_victim_account.docx"
+        else:
+            template_name_local = "letter_template_suspect_accounts.docx"
+        template_path_local = resource_path(template_name_local)
+        if os.path.exists(template_path_local):
+            return Document(template_path_local)
+        doc = Document()
+        doc.add_paragraph("Template not found.")
+        return doc
+
+    def _replacements(self, facts):
+        return {
+            "<Bank Name>": facts["bank"],
+            "<amount lost>": f"{facts['amount_lost']:,.2f}",
+            "<total amount>": f"{facts['amount_lost']:,.2f}",
+            "(corresponding layer)": facts["layer_label"],
+            "<layer>": facts["layer_label"],
+            "<add all layer 1 amount>": self.formatted_l1_total,
+            "over all 1st layer total amount": self.formatted_l1_total,
+            "overall 1st layer total amount": self.formatted_l1_total,
+            "< Layer >": facts["layer_label"],
+            "<Layer>": facts["layer_label"],
+            "< layer >": facts["layer_label"],
+            "<transaction date - 6 months>": facts["date_minus_6"],
+            "<from date>": facts["from_date"],
+            "<Rank>": self.context["officer_designation"],
+            "<Name>": self.context["officer_name"],
+            "<Phno>": self.context["officer_phone"],
+            "<email id>": self.context["officer_email"],
+            "<Cr.No>": self.context["crime_no"],
+            "<Acknowledgement no>": self.context["Acknowledgement No"],
+            "<Account No>": facts["account"],
+            "<To Date>": self.context["letter_date"],
+            "<current date>": self.context["letter_date"],
+            "<Suspect Account Number>": str(facts["account"]),
+            "<Suspect account number>": str(facts["account"]),
+            "<suspect account number>": str(facts["account"]),
+            "<Suspect Account>": str(facts["account"]),
+        }
+
+    @staticmethod
+    def _replace_in_paragraph(paragraph, replacements):
+        for key, val in replacements.items():
+            if key in paragraph.text:
+                for run in paragraph.runs:
+                    if key in run.text:
+                        run.text = run.text.replace(key, str(val))
+        for key, val in replacements.items():
+            if key in paragraph.text:
+                paragraph.text = paragraph.text.replace(key, str(val))
+
+    def _apply_replacements(self, doc, replacements):
+        for paragraph in doc.paragraphs:
+            self._replace_in_paragraph(paragraph, replacements)
+        for table in doc.tables:
+            for row in table.rows:
+                for cell in row.cells:
+                    for paragraph in cell.paragraphs:
+                        self._replace_in_paragraph(paragraph, replacements)
+
+    def _rewrite_intro(self, doc):
+        target_text_start = "I am the investigating officer"
+        new_paragraph_text = f"I am the investigating officer of the case mentioned in the subject. In this case, the victim has lost {self.formatted_l1_total}. Of the amount lost, partial amounts has been sent to the account mentioned below. Request you to provide the required details to proceed with the further investigation."
+        for p in doc.paragraphs:
+            if p.text.strip().startswith(target_text_start):
+                p.clear()
+                run = p.add_run(new_paragraph_text)
+                run.font.name = "Bookman Old Style"
+                run.font.size = Pt(12)
+                p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+                break
+
+    @staticmethod
+    def _retitle_heading(doc, layer_label):
+        try:
+            heading_text = "Suspect Account Txn Details"
+            for p in doc.paragraphs:
+                t = p.text or ""
+                if heading_text in t:
+                    p.text = f"({layer_label}) {heading_text}"
+                    break
+        except Exception:
+            pass
+
+    @staticmethod
+    def _find_template_txn_table(doc):
+        """The template's transaction table, emptied to its header row (or None)."""
+        target_table = None
+        for table in doc.tables:
+            if len(table.rows) > 0:
+                header_cells = table.rows[0].cells
+                headers_text = [c.text.strip() for c in header_cells]
+                if (
+                    LABEL_SUSPECT_ACCOUNT_NUMBER in headers_text
+                    or COL_TRANSACTION_ID_UTR_NUMBER in headers_text
+                    or "Victim Account Number" in headers_text
+                ):
+                    target_table = table
+                    break
+        if target_table:
+            tr = target_table.rows[0]._tr
+            tr_pr = tr.get_or_add_trPr()
+            tbl_header = OxmlElement("w:tblHeader")
+            tr_pr.append(tbl_header)
+            for i in range(len(target_table.rows) - 1, 0, -1):
+                row = target_table.rows[i]
+                tbl = row._element
+                tbl.getparent().remove(tbl)
+        return target_table
+
+    @staticmethod
+    def _create_txn_table(doc):
+        """Insert a fresh transaction table after a known heading (or return None)."""
+        logger.warning("Transaction table not found in template, searching for insertion point.")
+        target_idx = -1
+        headings_to_find = [
+            "Suspect Account Txn Details",
+            LABEL_SUSPECT_ACCOUNT_NUMBER,
+            "Suspect Account Details",
+        ]
+        for i, p in enumerate(doc.paragraphs):
+            p_text = p.text.strip()
+            if any(h in p_text for h in headings_to_find):
+                target_idx = i
+                break
+        if target_idx == -1:
+            return None
+        target_table = doc.add_table(rows=1, cols=6)
+        target_table.style = "Table Grid"
+        tr = target_table.rows[0]._tr
+        tr_pr = tr.get_or_add_trPr()
+        tbl_header = OxmlElement("w:tblHeader")
+        tr_pr.append(tbl_header)
+        hdr_cells = target_table.rows[0].cells
+        headers = [
+            "S. No.",
+            LABEL_SUSPECT_ACCOUNT_NUMBER,
+            COL_TXN_DATE,
+            COL_TXN_AMOUNT,
+            COL_TRANSACTION_ID_UTR_NUMBER,
+            "IFSC Code",
+        ]
+        for i, h in enumerate(headers):
+            hdr_cells[i].text = h
+            for p in hdr_cells[i].paragraphs:
+                for r in p.runs:
+                    r.bold = True
+        tbl, p = target_table._tbl, doc.paragraphs[target_idx]._p
+        p.addnext(tbl)
+        return target_table
+
+    def _fill_txn_table(self, target_table, transactions):
+        # "N/A" for genuinely-missing values so no cell is left blank.
+        def _v(x):
+            return str(x) if (x is not None and str(x).strip() != "") else "N/A"
+
+        for idx, t in enumerate(transactions, 1):
+            row = target_table.add_row().cells
+            row[0].text = str(idx)
+            if self.is_poh:
+                # For Put-on-Hold rows, fall back to the original transaction's
+                # date / amount / id when the hold-specific value is empty —
+                # that is why some letters were missing Date/Amount/Txn ID/UTR.
+                row[1].text = _v(t.account_number or t.to_account)
+                row[2].text = _v(t.put_on_hold_date or t.txn_date)
+                row[3].text = _v(t.put_on_hold_amount if t.put_on_hold_amount is not None else t.amount)
+                row[4].text = _v(t.put_on_hold_txn_id or t.txn_id)
+                row[5].text = _v(t.ifsc_code)
+            else:
+                row[1].text = _v(t.to_account or t.account_number or t.from_account)
+                row[2].text = _v(t.txn_date)
+                row[3].text = _v(t.amount)
+                row[4].text = _v(t.txn_id)
+                row[5].text = _v(t.ifsc_code)
+
+        # Render the table with visible cell borders ("boxes") whether it came
+        # from the template (which may be borderless) or was created above.
+        from docx.oxml.ns import qn as _qn
+
+        _tbl_el = target_table._tbl
+        _tbl_pr = _tbl_el.tblPr
+        if _tbl_pr is None:
+            _tbl_pr = OxmlElement("w:tblPr")
+            _tbl_el.insert(0, _tbl_pr)
+        _borders = OxmlElement("w:tblBorders")
+        for _edge in ("top", "left", "bottom", "right", "insideH", "insideV"):
+            _e = OxmlElement(f"w:{_edge}")
+            _e.set(_qn("w:val"), "single")
+            _e.set(_qn("w:sz"), "6")
+            _e.set(_qn("w:space"), "0")
+            _e.set(_qn("w:color"), "000000")
+            _borders.append(_e)
+        _tbl_pr.append(_borders)
+
+    def _arcname(self, facts, seed_folder):
+        if self.is_poh or self.letter_type == "suspect":
+            subfolder_local = "suspect letter"
+        elif self.letter_type == "victim":
+            subfolder_local = "victim letter"
+        else:
+            subfolder_local = "other letters"
+
+        # If seed_folder provided, place files directly under a folder named after the seed
+        # i.e. generated_letters/<ACK>/<SEED_FOLDER>/<files>
+        if seed_folder:
+            arc_subfolder = secure_filename(seed_folder)
+        else:
+            arc_subfolder = subfolder_local
+
+        prefix_local = "Suspect_Account_Letter" if self.is_poh else self.letter_type + "_Letter"
+        if self.is_l1_grouped:
+            safe_bank = secure_filename(facts["bank"]) or "Grouped"
+            filename_local = f"{prefix_local}_L1_{safe_bank}_{secrets.token_hex(4)}.docx"
+        else:
+            filename_local = f"{prefix_local}_{facts['account']}.docx"
+
+        return os.path.join(arc_subfolder, secure_filename(filename_local))
+
+    def save_doc_for_transactions(self, transactions, seed_folder=None):
+        if not transactions:
+            return
+        facts = self._letter_facts(transactions)
+        doc = self._load_template()
+        self._apply_replacements(doc, self._replacements(facts))
+        self._rewrite_intro(doc)
+        self._retitle_heading(doc, facts["layer_label"])
+
+        target_table = self._find_template_txn_table(doc)
+        if not target_table:
+            target_table = self._create_txn_table(doc)
+        if target_table:
+            self._fill_txn_table(target_table, transactions)
+
+        # (No server-side persistence: the .docx is rendered into memory and
+        #  added straight to the ZIP — it used to accumulate forever
+        #  under generated_letters/.)
+        _doc_buf = io.BytesIO()
+        doc.save(_doc_buf)
+        self.zf.writestr(self._arcname(facts, seed_folder), _doc_buf.getvalue())
+
+
 @app.route("/generate_letter_docx", methods=["POST"])
 @login_required
 def generate_letter_docx():
@@ -4547,24 +5164,9 @@ def generate_letter_docx():
         letter_type = data.get("letter_type")
         is_poh = data.get("is_poh", False)
 
-        # Validate the officer's contact details before they are written into an
-        # official letter to a bank. A malformed email or phone in a legal notice is
-        # not acceptable, so reject bad input (when provided) and normalise the phone.
-        _officer_email = (data.get("officer_email") or "").strip()
-        _officer_phone_raw = (data.get("officer_phone") or "").strip()
-        if _officer_email and not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", _officer_email):
-            return jsonify({"error": "Please enter a valid email address for the officer."}), 400
-        if _officer_phone_raw and _officer_phone_raw != "<Phone>":
-            _phone_digits = re.sub(r"[\s\-()]", "", _officer_phone_raw)
-            # Accept a bare 10-digit number by auto-prefixing +91, so a valid number
-            # typed without the country code (or with spaces/dashes) isn't rejected.
-            if re.match(r"^[6-9]\d{9}$", _phone_digits):
-                _phone_digits = "+91" + _phone_digits
-            if not re.match(r"^\+91[6-9]\d{9}$", _phone_digits):
-                return jsonify(
-                    {"error": "Please enter a valid 10-digit mobile number (optionally prefixed with +91)."}
-                ), 400
-            data["officer_phone"] = _phone_digits  # clean, normalised number flows into the letter
+        contact_error = _validate_officer_contact(data)
+        if contact_error is not None:
+            return contact_error
         is_l1_grouped = data.get("is_l1_grouped", False)
 
         # Collect details
@@ -4579,120 +5181,19 @@ def generate_letter_docx():
             "Acknowledgement No": data.get("Acknowledgement No", ack_no or "<Acknowledgement no>"),
         }
 
-        # Calculate Layer 1 Total (Common for all letters in this ACK)
-        layer_1_total = 0.0
-        formatted_l1_total = "0.00"
-        try:
-            if l1_txns:
-                layer_1_total = sum(t.amount for t in l1_txns if t.amount)
-
-            # Helper for currency
-            def format_indian_currency(amount):
-                try:
-                    amount = float(amount)
-                except (ValueError, TypeError):
-                    return "0.00"
-                s = "{:.2f}".format(amount)
-                parts = s.split(".")
-                integer_part = parts[0]
-                if len(integer_part) > 3:
-                    last_three = integer_part[-3:]
-                    rest = integer_part[:-3]
-                    rest_formatted = ""
-                    while len(rest) > 2:
-                        rest_formatted = "," + rest[-2:] + rest_formatted
-                        rest = rest[:-2]
-                    rest_formatted = rest + rest_formatted
-                    integer_part = rest_formatted + "," + last_three
-                return f"₹{integer_part}"
-
-            formatted_l1_total = format_indian_currency(layer_1_total)
-        except Exception as e:
-            logger.exception(f"Error calculating layer 1 total: {e}")
+        # Layer 1 Total (Common for all letters in this ACK)
+        formatted_l1_total = _formatted_l1_total(l1_txns)
 
         # Prepare ZIP
         zip_buffer = io.BytesIO()
         with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
-            # If grouped, first fetch all Layer 1 txns and group them
-            txns_groups = []
             all_txns = Transaction.query.filter_by(ack_no=ack_no).all()
             if is_l1_grouped:
-                bmap = {}
-                for t in l1_txns:
-                    # Robust bank name normalization
-                    bname = (t.bank_name or t.ifsc_code or BANK_UNKNOWN).strip().upper()
-                    if bname not in bmap:
-                        bmap[bname] = []
-                    bmap[bname].append(t)
-                txns_groups = list(bmap.values())
-                logger.info(f"Grouped {len(l1_txns)} Layer 1 transactions into {len(txns_groups)} bank groups.")
+                txns_groups = _l1_grouped_txn_groups(l1_txns)
             elif is_poh:
-                txn_map = {str(t.txn_id): t for t in all_txns if t.txn_id}
-
-                for acc in account_numbers:
-                    poh_txns = [
-                        t
-                        for t in all_txns
-                        if (str(t.account_number or "") == str(acc) or str(t.to_account or "") == str(acc))
-                        and t.put_on_hold_txn_id
-                    ]
-
-                    seed_ids = {str(t.put_on_hold_txn_id) for t in poh_txns if t.put_on_hold_txn_id}
-
-                    if not seed_ids:
-                        continue
-
-                    expanded_ids = set(seed_ids)
-                    queue = list(seed_ids)
-
-                    while queue:
-                        cur_id = queue.pop(0)
-                        cur_txn = txn_map.get(str(cur_id))
-                        if not cur_txn:
-                            continue
-
-                        # upstream
-                        parent_acc = cur_txn.from_account
-                        if parent_acc:
-                            parents = [
-                                t
-                                for t in all_txns
-                                if (t.to_account == parent_acc or t.account_number == parent_acc) and t.txn_id
-                            ]
-                            for p in parents:
-                                pid = str(p.txn_id)
-                                if pid not in expanded_ids:
-                                    expanded_ids.add(pid)
-                                    queue.append(pid)
-
-                    expanded_txns = [t for t in all_txns if str(t.txn_id) in expanded_ids]
-
-                    if expanded_txns:
-                        grouped = {}
-                        for t in expanded_txns:
-                            key = t.to_account or t.account_number or t.from_account or "UNKNOWN"
-                            grouped.setdefault(key, []).append(t)
-
-                        for _key, tx_list in grouped.items():
-                            txns_groups.append({"transactions": tx_list, "folder": acc})
-
+                txns_groups = _poh_txn_groups(all_txns, account_numbers)
             else:
-                # Path-to-Root / explicit account selection (e.g. the green
-                # "Generate Letters (Path to Root)" button). The officer has picked
-                # specific accounts, so generate a suspect-account letter for EACH
-                # selected account FROM THAT ACCOUNT'S OWN real transactions. No
-                # fabrication: an account with no transactions is skipped, and if none
-                # qualify we return a clear message below instead of an empty ZIP.
-                for acc in account_numbers:
-                    acc_txns = [
-                        t
-                        for t in all_txns
-                        if str(t.account_number or "") == str(acc)
-                        or str(t.to_account or "") == str(acc)
-                        or str(t.from_account or "") == str(acc)
-                    ]
-                    if acc_txns:
-                        txns_groups.append({"transactions": acc_txns, "folder": str(acc)})
+                txns_groups = _selected_account_txn_groups(all_txns, account_numbers)
 
             # If nothing matched (e.g. selected accounts have no transactions, or a
             # Put-on-Hold request hit no held accounts) return a clear message rather
@@ -4702,288 +5203,16 @@ def generate_letter_docx():
                     "error": "No accounts with transactions to generate letters for in this selection."
                 }), 400
 
-            # Helper to create and save a DOCX for a transactions list. Optionally place under a seed subfolder.
-            def _save_doc_for_transactions(transactions, seed_folder=None):
-                if not transactions:
-                    return
-
-                account_number_local = (
-                    transactions[0].to_account
-                    or transactions[0].account_number
-                    or transactions[0].from_account
-                    or "UNKNOWN"
-                )
-
-                bank_name = BANK_UNKNOWN
-                amount_lost = 0.0
-                from_date_local = context["letter_date"]
-
-                for t in transactions:
-                    if t.bank_name:
-                        bank_name = t.bank_name
-                        break
-                    if t.ifsc_code:
-                        bank_name = t.ifsc_code
-
-                dates = []
-                if is_poh:
-                    amount_lost = sum(hold_dedup(transactions).values())
-                    dates = [t.put_on_hold_date for t in transactions if t.put_on_hold_date]
-                else:
-                    amount_lost = sum(t.amount for t in transactions if t.amount)
-                    dates = [t.txn_date for t in transactions if t.txn_date]
-
-                if dates:
-                    try:
-                        from_date_local = min(dates, key=lambda x: pd.to_datetime(x, dayfirst=True))
-                    except Exception:
-                        from_date_local = min(dates)
-
-                layer_label = "Unknown layer"
-                date_minus_6_str = from_date_local
-
-                for t in transactions:
-                    if getattr(t, "layer", None):
-                        layer_label = f"{ordinal(t.layer)} layer"
-                        break
-                try:
-                    dt_obj = pd.to_datetime(from_date_local, dayfirst=True)
-                    new_month = dt_obj.month - 6
-                    new_year = dt_obj.year
-                    if new_month <= 0:
-                        new_month += 12
-                        new_year -= 1
-                    dt_minus_6 = dt_obj.replace(year=new_year, month=new_month, day=1)
-                    date_minus_6_str = dt_minus_6.strftime("%d-%m-%Y")
-                except Exception:
-                    date_minus_6_str = from_date_local
-
-                if letter_type == "victim":
-                    template_name_local = "letter_template_victim_account.docx"
-                else:
-                    template_name_local = "letter_template_suspect_accounts.docx"
-
-                template_path_local = resource_path(template_name_local)
-                if os.path.exists(template_path_local):
-                    doc = Document(template_path_local)
-                else:
-                    doc = Document()
-                    doc.add_paragraph("Template not found.")
-
-                replacements = {
-                    "<Bank Name>": bank_name,
-                    "<amount lost>": f"{amount_lost:,.2f}",
-                    "<total amount>": f"{amount_lost:,.2f}",
-                    "(corresponding layer)": layer_label,
-                    "<layer>": layer_label,
-                    "<add all layer 1 amount>": formatted_l1_total,
-                    "over all 1st layer total amount": formatted_l1_total,
-                    "overall 1st layer total amount": formatted_l1_total,
-                    "< Layer >": layer_label,
-                    "<Layer>": layer_label,
-                    "< layer >": layer_label,
-                    "<transaction date - 6 months>": date_minus_6_str,
-                    "<from date>": from_date_local,
-                    "<Rank>": context["officer_designation"],
-                    "<Name>": context["officer_name"],
-                    "<Phno>": context["officer_phone"],
-                    "<email id>": context["officer_email"],
-                    "<Cr.No>": context["crime_no"],
-                    "<Acknowledgement no>": context["Acknowledgement No"],
-                    "<Account No>": account_number_local,
-                    "<To Date>": context["letter_date"],
-                    "<current date>": context["letter_date"],
-                    "<Suspect Account Number>": str(account_number_local),
-                    "<Suspect account number>": str(account_number_local),
-                    "<suspect account number>": str(account_number_local),
-                    "<Suspect Account>": str(account_number_local),
-                }
-
-                def replace_in_paragraph(paragraph):
-                    for key, val in replacements.items():
-                        if key in paragraph.text:
-                            for run in paragraph.runs:
-                                if key in run.text:
-                                    run.text = run.text.replace(key, str(val))
-                    for key, val in replacements.items():
-                        if key in paragraph.text:
-                            paragraph.text = paragraph.text.replace(key, str(val))
-
-                for paragraph in doc.paragraphs:
-                    replace_in_paragraph(paragraph)
-                for table in doc.tables:
-                    for row in table.rows:
-                        for cell in row.cells:
-                            for paragraph in cell.paragraphs:
-                                replace_in_paragraph(paragraph)
-
-                target_text_start = "I am the investigating officer"
-                new_paragraph_text = f"I am the investigating officer of the case mentioned in the subject. In this case, the victim has lost {formatted_l1_total}. Of the amount lost, partial amounts has been sent to the account mentioned below. Request you to provide the required details to proceed with the further investigation."
-                for p in doc.paragraphs:
-                    if p.text.strip().startswith(target_text_start):
-                        p.clear()
-                        run = p.add_run(new_paragraph_text)
-                        run.font.name = "Bookman Old Style"
-                        run.font.size = Pt(12)
-                        p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-                        break
-
-                try:
-                    heading_text = "Suspect Account Txn Details"
-                    for p in doc.paragraphs:
-                        t = p.text or ""
-                        if heading_text in t:
-                            p.text = f"({layer_label}) {heading_text}"
-                            break
-                except Exception:
-                    pass
-
-                target_table = None
-                for table in doc.tables:
-                    if len(table.rows) > 0:
-                        header_cells = table.rows[0].cells
-                        headers_text = [c.text.strip() for c in header_cells]
-                        if (
-                            LABEL_SUSPECT_ACCOUNT_NUMBER in headers_text
-                            or COL_TRANSACTION_ID_UTR_NUMBER in headers_text
-                            or "Victim Account Number" in headers_text
-                        ):
-                            target_table = table
-                            break
-
-                if target_table:
-                    tr = target_table.rows[0]._tr
-                    tr_pr = tr.get_or_add_trPr()
-                    tbl_header = OxmlElement("w:tblHeader")
-                    tr_pr.append(tbl_header)
-                    for i in range(len(target_table.rows) - 1, 0, -1):
-                        row = target_table.rows[i]
-                        tbl = row._element
-                        tbl.getparent().remove(tbl)
-                else:
-                    logger.warning("Transaction table not found in template, searching for insertion point.")
-                    target_idx = -1
-                    headings_to_find = [
-                        "Suspect Account Txn Details",
-                        LABEL_SUSPECT_ACCOUNT_NUMBER,
-                        "Suspect Account Details",
-                    ]
-                    for i, p in enumerate(doc.paragraphs):
-                        p_text = p.text.strip()
-                        if any(h in p_text for h in headings_to_find):
-                            target_idx = i
-                            break
-                    if target_idx != -1:
-                        target_table = doc.add_table(rows=1, cols=6)
-                        target_table.style = "Table Grid"
-                        tr = target_table.rows[0]._tr
-                        tr_pr = tr.get_or_add_trPr()
-                        tbl_header = OxmlElement("w:tblHeader")
-                        tr_pr.append(tbl_header)
-                        hdr_cells = target_table.rows[0].cells
-                        headers = [
-                            "S. No.",
-                            LABEL_SUSPECT_ACCOUNT_NUMBER,
-                            COL_TXN_DATE,
-                            COL_TXN_AMOUNT,
-                            COL_TRANSACTION_ID_UTR_NUMBER,
-                            "IFSC Code",
-                        ]
-                        for i, h in enumerate(headers):
-                            hdr_cells[i].text = h
-                            for p in hdr_cells[i].paragraphs:
-                                for r in p.runs:
-                                    r.bold = True
-                        tbl, p = target_table._tbl, doc.paragraphs[target_idx]._p
-                        p.addnext(tbl)
-
-                if target_table:
-                    # "N/A" for genuinely-missing values so no cell is left blank.
-                    def _v(x):
-                        return str(x) if (x is not None and str(x).strip() != "") else "N/A"
-
-                    for idx, t in enumerate(transactions, 1):
-                        row = target_table.add_row().cells
-                        row[0].text = str(idx)
-                        if is_poh:
-                            # For Put-on-Hold rows, fall back to the original transaction's
-                            # date / amount / id when the hold-specific value is empty —
-                            # that is why some letters were missing Date/Amount/Txn ID/UTR.
-                            row[1].text = _v(t.account_number or t.to_account)
-                            row[2].text = _v(t.put_on_hold_date or t.txn_date)
-                            row[3].text = _v(t.put_on_hold_amount if t.put_on_hold_amount is not None else t.amount)
-                            row[4].text = _v(t.put_on_hold_txn_id or t.txn_id)
-                            row[5].text = _v(t.ifsc_code)
-                        else:
-                            row[1].text = _v(t.to_account or t.account_number or t.from_account)
-                            row[2].text = _v(t.txn_date)
-                            row[3].text = _v(t.amount)
-                            row[4].text = _v(t.txn_id)
-                            row[5].text = _v(t.ifsc_code)
-
-                    # Render the table with visible cell borders ("boxes") whether it came
-                    # from the template (which may be borderless) or was created above.
-                    from docx.oxml.ns import qn as _qn
-
-                    _tbl_el = target_table._tbl
-                    _tbl_pr = _tbl_el.tblPr
-                    if _tbl_pr is None:
-                        _tbl_pr = OxmlElement("w:tblPr")
-                        _tbl_el.insert(0, _tbl_pr)
-                    _borders = OxmlElement("w:tblBorders")
-                    for _edge in ("top", "left", "bottom", "right", "insideH", "insideV"):
-                        _e = OxmlElement(f"w:{_edge}")
-                        _e.set(_qn("w:val"), "single")
-                        _e.set(_qn("w:sz"), "6")
-                        _e.set(_qn("w:space"), "0")
-                        _e.set(_qn("w:color"), "000000")
-                        _borders.append(_e)
-                    _tbl_pr.append(_borders)
-
-                if is_poh or letter_type == "suspect":
-                    subfolder_local = "suspect letter"
-                elif letter_type == "victim":
-                    subfolder_local = "victim letter"
-                else:
-                    subfolder_local = "other letters"
-
-                # If seed_folder provided, place files directly under a folder named after the seed
-                # i.e. generated_letters/<ACK>/<SEED_FOLDER>/<files>
-                if seed_folder:
-                    arc_subfolder = secure_filename(seed_folder)
-                else:
-                    arc_subfolder = subfolder_local
-
-                # (No server-side persistence: the .docx is rendered into memory and
-                #  added straight to the ZIP below — it used to accumulate forever
-                #  under generated_letters/.)
-                prefix_local = "Suspect_Account_Letter" if is_poh else letter_type + "_Letter"
-                if is_l1_grouped:
-                    safe_bank = secure_filename(bank_name) or "Grouped"
-                    filename_local = f"{prefix_local}_L1_{safe_bank}_{secrets.token_hex(4)}.docx"
-                else:
-                    filename_local = f"{prefix_local}_{account_number_local}.docx"
-
-                safe_filename_val_local = secure_filename(filename_local)
-
-                # Render into memory and add directly to the ZIP (no temp file on disk).
-                _doc_buf = io.BytesIO()
-                doc.save(_doc_buf)
-                arcname_local = os.path.join(arc_subfolder, safe_filename_val_local)
-                zf.writestr(arcname_local, _doc_buf.getvalue())
-
+            batch = _LetterDocxBatch(zf, letter_type, is_poh, is_l1_grouped, context, formatted_l1_total)
             for item in txns_groups:
                 if isinstance(item, dict):
-                    _save_doc_for_transactions(item["transactions"], seed_folder=item.get("folder"))
+                    batch.save_doc_for_transactions(item["transactions"], seed_folder=item.get("folder"))
                 else:
-                    _save_doc_for_transactions(item)
+                    batch.save_doc_for_transactions(item)
 
         zip_buffer.seek(0)
 
         zip_filename = f"Letters_{ack_no}.zip"
-        if len(account_numbers) == 1:
-            # Try to keep single file naming convention for download if possible, or just default to zip
-            pass
 
         log_usage(
             "download_letters",
@@ -5002,6 +5231,52 @@ def generate_letter_docx():
 # ---------------------------------------------------------------------------
 
 
+# Fix: SonarCloud python:S3776 — view_all_complaints split into mapping/dedupe/annotate
+# helpers; row shape and ordering are identical.
+def _upload_id_to_acks_map():
+    # OPTIMIZATION: Query Transaction table directly for upload_id -> ack_no mapping
+    # This avoids joining the heavy UploadedFile table and uses the index on upload_id
+    upload_ack_rows = (
+        db.session.query(Transaction.upload_id, Transaction.ack_no)
+        .filter(Transaction.ack_no.isnot(None))
+        .distinct()
+        .all()
+    )
+    upload_id_to_acks = {}
+    for uid, ack in upload_ack_rows:
+        if not ack or not uid:
+            continue
+        upload_id_to_acks.setdefault(uid, set()).add(ack)
+    return upload_id_to_acks
+
+
+def _dedupe_complaints_by_ack(complaints):
+    """Deduplicate by ACK number (keep the latest upload per ACK based on ordering)."""
+    seen_acks = set()
+    unique_complaints = []
+    for c in complaints:
+        ack_value = c.ack_nos[0] if c.ack_nos else None
+        if ack_value and ack_value in seen_acks:
+            continue
+        if ack_value:
+            seen_acks.add(ack_value)
+        unique_complaints.append(c)
+    return unique_complaints
+
+
+def _annotate_complaint_assignments(unique_complaints):
+    """Attach assignee id/name and case status to each deduped complaint row."""
+    _complaint_rows = _cases_q().all()
+    assign_map = {c.ack_no: c.assigned_to for c in _complaint_rows}
+    status_map = {c.ack_no: (c.status or "Open") for c in _complaint_rows}
+    id_to_username = {u.id: u.username for u in User.query.with_entities(User.id, User.username).all()}
+    for c in unique_complaints:
+        ack0 = c.ack_nos[0] if getattr(c, "ack_nos", None) else None
+        c.assigned_to_id = assign_map.get(ack0)
+        c.assigned_to_name = id_to_username.get(c.assigned_to_id)
+        c.case_status = status_map.get(ack0, "Open")
+
+
 @app.route("/view_all_complaints", methods=["GET"])
 @login_required
 def view_all_complaints():
@@ -5013,20 +5288,7 @@ def view_all_complaints():
     # OPTIMIZATION: Use defer to skip loading the large 'data' column
     complaints = UploadedFile.query.options(defer(UploadedFile.data)).order_by(UploadedFile.upload_time.desc()).all()
 
-    # OPTIMIZATION: Query Transaction table directly for upload_id -> ack_no mapping
-    # This avoids joining the heavy UploadedFile table and uses the index on upload_id
-    upload_ack_rows = (
-        db.session.query(Transaction.upload_id, Transaction.ack_no)
-        .filter(Transaction.ack_no.isnot(None))
-        .distinct()
-        .all()
-    )
-
-    upload_id_to_acks = {}
-    for uid, ack in upload_ack_rows:
-        if not ack or not uid:
-            continue
-        upload_id_to_acks.setdefault(uid, set()).add(ack)
+    upload_id_to_acks = _upload_id_to_acks_map()
 
     # Convert upload_time to IST (UTC+5:30) and attach ACK numbers by upload_id
     for c in complaints:
@@ -5034,34 +5296,15 @@ def view_all_complaints():
             c.upload_time = c.upload_time.replace(tzinfo=timezone.utc).astimezone(
                 timezone(timedelta(hours=5, minutes=30))
             )
-
         ack_set = upload_id_to_acks.get(c.id, set())
         c.ack_nos = sorted(ack_set) if ack_set else []
-        # logger.debug(f"File: {c.filename}, ID: {c.id}, ACK numbers: {c.ack_nos}")
 
-    # Deduplicate by ACK number (keep the latest upload per ACK based on ordering)
-    seen_acks = set()
-    unique_complaints = []
-    for c in complaints:
-        ack_value = c.ack_nos[0] if c.ack_nos else None
-        if ack_value and ack_value in seen_acks:
-            continue
-        if ack_value:
-            seen_acks.add(ack_value)
-        unique_complaints.append(c)
+    unique_complaints = _dedupe_complaints_by_ack(complaints)
 
     # Annotate each row with its current assignee; only expose officers in this
     # admin's group so the assign-dropdown stays scoped to the right group.
     officers = _officers_q().order_by(User.username).all()
-    _complaint_rows = _cases_q().all()
-    assign_map = {c.ack_no: c.assigned_to for c in _complaint_rows}
-    status_map = {c.ack_no: (c.status or "Open") for c in _complaint_rows}
-    id_to_username = {u.id: u.username for u in User.query.with_entities(User.id, User.username).all()}
-    for c in unique_complaints:
-        ack0 = c.ack_nos[0] if getattr(c, "ack_nos", None) else None
-        c.assigned_to_id = assign_map.get(ack0)
-        c.assigned_to_name = id_to_username.get(c.assigned_to_id)
-        c.case_status = status_map.get(ack0, "Open")
+    _annotate_complaint_assignments(unique_complaints)
 
     return render_template(
         "view_all_complaints.html", complaint_data=unique_complaints, officers=officers, statuses=CASE_STATUSES
@@ -5287,6 +5530,29 @@ def _purge_orphaned_cases():
     return len(orphan_acks)
 
 
+# Fix: SonarCloud python:S3776 — per-ACK duplicate removal extracted from _dedupe_uploads
+def _upload_recency_key(f):
+    t = f.upload_time
+    if t is not None and t.tzinfo is not None:
+        t = t.astimezone(timezone.utc).replace(tzinfo=None)
+    return (t or datetime.min, f.id)
+
+
+def _remove_older_duplicate_uploads(uids):
+    """Keep the newest UploadedFile among uids; delete the rest (+ their transactions).
+    Returns how many duplicate files were removed."""
+    if len(uids) < 2:
+        return 0
+    files = UploadedFile.query.filter(UploadedFile.id.in_(uids)).all()
+    files.sort(key=_upload_recency_key, reverse=True)  # newest first; keep files[0]
+    removed = 0
+    for f in files[1:]:
+        Transaction.query.filter_by(upload_id=f.id).delete(synchronize_session="fetch")
+        db.session.delete(f)
+        removed += 1
+    return removed
+
+
 def _dedupe_uploads():
     """Self-healing cleanup of legacy bad uploads created BEFORE the atomic-commit +
     canonical-ACK dedup fixes:
@@ -5302,22 +5568,9 @@ def _dedupe_uploads():
         if ack and uid is not None:
             ack_to_uploads[ack].add(uid)
 
-    def _recency_key(f):
-        t = f.upload_time
-        if t is not None and t.tzinfo is not None:
-            t = t.astimezone(timezone.utc).replace(tzinfo=None)
-        return (t or datetime.min, f.id)
-
     dup_removed = 0
     for uids in ack_to_uploads.values():
-        if len(uids) < 2:
-            continue
-        files = UploadedFile.query.filter(UploadedFile.id.in_(uids)).all()
-        files.sort(key=_recency_key, reverse=True)  # newest first; keep files[0]
-        for f in files[1:]:
-            Transaction.query.filter_by(upload_id=f.id).delete(synchronize_session="fetch")
-            db.session.delete(f)
-            dup_removed += 1
+        dup_removed += _remove_older_duplicate_uploads(uids)
     db.session.flush()
 
     orphan_removed = 0
@@ -5448,6 +5701,57 @@ _TN_ONLY = lambda col=Transaction.state: (  # noqa: E731
 )
 
 
+# Fix: SonarCloud python:S3776 — the repeated-accounts section (with its ACK-list and
+# state/district concentration passes) is extracted from analytics_geo_breakdowns.
+def _repeated_accounts_breakdown(rep_src, all_cases):
+    repeated = [
+        {"account": acc, "bank": bk, "branch": (br or ""), "state": st, "district": ci,
+         "num_cases": ncases, "total_amount": float(a or 0)}
+        for acc, bk, br, st, ci, ncases, a in rep_src.with_entities(
+            Transaction.account_number, func.max(Transaction.bank_name), func.max(Transaction.ifsc_code),
+            func.max(Transaction.state), func.max(Transaction.city),
+            func.count(func.distinct(Transaction.ack_no)).label("ncases"),
+            func.sum(Transaction.amount),
+        ).filter(Transaction.account_number.isnot(None), Transaction.account_number != "")
+        .group_by(Transaction.account_number)
+        .having(func.count(func.distinct(Transaction.ack_no)) > 1)
+        .order_by(desc("ncases")).all()
+    ]
+    # For "All Cases": include the actual ACK list per repeated account (full detail).
+    if all_cases and repeated:
+        accs = [r["account"] for r in repeated]
+        ack_map = {}
+        for acc, ack in (
+            Transaction.query.with_entities(Transaction.account_number, Transaction.ack_no)
+            .filter(Transaction.account_number.in_(accs)).distinct().all()
+        ):
+            ack_map.setdefault(acc, []).append(ack)
+        for r in repeated:
+            r["acks"] = sorted(a for a in ack_map.get(r["account"], []) if a)
+    # State/city concentration of repeated (mule) accounts
+    rep_by_state = {}
+    for r in repeated:
+        rep_by_state[r["state"]] = rep_by_state.get(r["state"], 0) + 1
+    repeated_by_state = sorted(
+        ({"state": k, "mule_accounts": v} for k, v in rep_by_state.items()),
+        key=lambda x: -x["mule_accounts"],
+    )
+    # Fix: Issue 7d — district-level repeated grouping (same style as repeated_by_state).
+    # Sample State districts only (user ask): other states appear as totals in
+    # repeated_by_state, not district-by-district.
+    rep_by_district = {}
+    for r in repeated:
+        if (r["state"] or "").upper().replace(" ", "") != "Sample State":
+            continue
+        _key = (r["state"], r["district"])
+        rep_by_district[_key] = rep_by_district.get(_key, 0) + 1
+    repeated_by_district = sorted(
+        ({"state": k[0], "district": k[1], "mule_accounts": v} for k, v in rep_by_district.items()),
+        key=lambda x: -x["mule_accounts"],
+    )
+    return repeated, repeated_by_state, repeated_by_district
+
+
 def analytics_geo_breakdowns(ack_subq, all_cases=False):
     """All state/district(city)/bank breakdowns for the analytics page, ORM-only.
     When all_cases=True the repeated-accounts section ignores team scope (system-wide).
@@ -5480,54 +5784,7 @@ def analytics_geo_breakdowns(ack_subq, all_cases=False):
     ]
 
     # 3 / 6. Repeated accounts (appear in >1 distinct ACK) --------------------
-    rep_src = base
-    repeated = [
-        {"account": acc, "bank": bk, "branch": (br or ""), "state": st, "district": ci,
-         "num_cases": ncases, "total_amount": float(a or 0)}
-        for acc, bk, br, st, ci, ncases, a in _rows(
-            rep_src.with_entities(
-                Transaction.account_number, func.max(Transaction.bank_name), func.max(Transaction.ifsc_code),
-                func.max(Transaction.state), func.max(Transaction.city),
-                func.count(func.distinct(Transaction.ack_no)).label("ncases"),
-                func.sum(Transaction.amount),
-            ).filter(Transaction.account_number.isnot(None), Transaction.account_number != "")
-            .group_by(Transaction.account_number)
-            .having(func.count(func.distinct(Transaction.ack_no)) > 1)
-            .order_by(desc("ncases"))
-        )
-    ]
-    # For "All Cases": include the actual ACK list per repeated account (full detail).
-    if all_cases and repeated:
-        accs = [r["account"] for r in repeated]
-        ack_map = {}
-        for acc, ack in _rows(
-            Transaction.query.with_entities(Transaction.account_number, Transaction.ack_no)
-            .filter(Transaction.account_number.in_(accs)).distinct()
-        ):
-            ack_map.setdefault(acc, []).append(ack)
-        for r in repeated:
-            r["acks"] = sorted(a for a in ack_map.get(r["account"], []) if a)
-    # State/city concentration of repeated (mule) accounts
-    rep_by_state = {}
-    for r in repeated:
-        rep_by_state[r["state"]] = rep_by_state.get(r["state"], 0) + 1
-    repeated_by_state = sorted(
-        ({"state": k, "mule_accounts": v} for k, v in rep_by_state.items()),
-        key=lambda x: -x["mule_accounts"],
-    )
-    # Fix: Issue 7d — district-level repeated grouping (same style as repeated_by_state).
-    # Sample State districts only (user ask): other states appear as totals in
-    # repeated_by_state, not district-by-district.
-    rep_by_district = {}
-    for r in repeated:
-        if (r["state"] or "").upper().replace(" ", "") != "Sample State":
-            continue
-        _key = (r["state"], r["district"])
-        rep_by_district[_key] = rep_by_district.get(_key, 0) + 1
-    repeated_by_district = sorted(
-        ({"state": k[0], "district": k[1], "mule_accounts": v} for k, v in rep_by_district.items()),
-        key=lambda x: -x["mule_accounts"],
-    )
+    repeated, repeated_by_state, repeated_by_district = _repeated_accounts_breakdown(base, all_cases)
 
     # 4. ATM withdrawals by state/district ------------------------------------
     atm_summary = [
@@ -5582,21 +5839,9 @@ def analytics_geo_breakdowns(ack_subq, all_cases=False):
     }
 
 
-def _view_analytics_impl():
-    try:
-        log_usage("view_analytics")
-    except Exception as e:
-        logger.exception(f"UsageLog view_analytics error: {e}")
-
-    # ── Summary KPIs ──────────────────────────────────────────────────
-    total_files = db.session.query(func.count(func.distinct(UploadedFile.filename))).scalar() or 0
-    total_txns = db.session.query(func.count(Transaction.id)).scalar() or 0
-    total_amount = float(db.session.query(func.sum(Transaction.amount)).scalar() or 0)
-    disputed_amt = float(db.session.query(func.sum(Transaction.disputed_amount)).scalar() or 0)
-    hold_amt = held_amount_scalar()
-    hold_count = held_count_scalar()
-    unique_accts = db.session.query(func.count(func.distinct(Transaction.to_account))).scalar() or 0
-    unique_banks = db.session.query(func.count(func.distinct(Transaction.bank_name))).scalar() or 0
+# Fix: SonarCloud python:S3776 — _view_analytics_impl's KPI block, per-file rows and
+# IFSC-derived state distribution are extracted; queries and output are identical.
+def _analytics_kpis():
     # States Involved: distinct, team-scoped (via _cases_q ack_nos), excluding
     # NULL / '' / 'Unknown' / 'UNKNOWN'. (Was showing 0: not scoped + counted blanks.)
     _scoped_acks = db.session.query(_cases_q().with_entities(Complaint.ack_no).subquery().c.ack_no)
@@ -5611,10 +5856,24 @@ def _view_analytics_impl():
         .scalar()
         or 0
     )
-    max_layer = db.session.query(func.max(Transaction.layer)).scalar() or 0
-    active_officers = db.session.query(func.count(func.distinct(UploadedFile.uploader))).scalar() or 0
+    return {
+        "total_files": db.session.query(func.count(func.distinct(UploadedFile.filename))).scalar() or 0,
+        "total_txns": db.session.query(func.count(Transaction.id)).scalar() or 0,
+        "total_amount": float(db.session.query(func.sum(Transaction.amount)).scalar() or 0),
+        "disputed_amt": float(db.session.query(func.sum(Transaction.disputed_amount)).scalar() or 0),
+        "hold_amt": held_amount_scalar(),
+        "hold_count": held_count_scalar(),
+        "unique_accts": db.session.query(func.count(func.distinct(Transaction.to_account))).scalar() or 0,
+        "unique_banks": db.session.query(func.count(func.distinct(Transaction.bank_name))).scalar() or 0,
+        "unique_states": unique_states,
+        "max_layer": db.session.query(func.max(Transaction.layer)).scalar() or 0,
+        "active_officers": db.session.query(func.count(func.distinct(UploadedFile.uploader))).scalar() or 0,
+        "atm_count": db.session.query(func.count(Transaction.id)).filter(Transaction.atm_id.isnot(None)).scalar() or 0,
+        "cheque_count": db.session.query(func.count(Transaction.id)).filter(Transaction.cheque_no.isnot(None)).scalar() or 0,
+    }
 
-    # ── Per-file breakdown (all important numbers) ────────────────────
+
+def _analytics_file_rows():
     # Two grouped queries instead of loading every Transaction object per file
     # (the old N+1 loop materialised the whole table and froze the exe).
     files = UploadedFile.query.options(defer(UploadedFile.data)).order_by(UploadedFile.upload_time.desc()).all()
@@ -5661,6 +5920,45 @@ def _view_analytics_impl():
                 "hold_count": fhc,
             }
         )
+    return file_rows
+
+
+def _analytics_state_dist():
+    # Derive state from each IFSC via the local memoised IFSC table, NOT the cached
+    # Transaction.state column — that column is only filled lazily (when a case's
+    # state-wise summary is opened), so it was mostly NULL and this table showed empty.
+    # Aggregate by unique IFSC -> one O(1) lookup each.
+    from ifsc_utils import get_ifsc_info as _gii
+
+    _ifsc_rows = (
+        db.session.query(
+            Transaction.ifsc_code, func.count(Transaction.id).label("cnt"), func.sum(Transaction.amount).label("amt")
+        )
+        .filter(Transaction.ifsc_code.isnot(None))
+        .group_by(Transaction.ifsc_code)
+        .all()
+    )
+    _state_agg = defaultdict(lambda: {"cnt": 0, "amt": 0.0})
+    for _ifsc, _cnt, _amt in _ifsc_rows:
+        _info = _gii(_ifsc) or {}
+        _st = (str(_info.get("STATE") or _info.get("State") or "").strip().title()) or "Unknown"
+        _state_agg[_st]["cnt"] += _cnt
+        _state_agg[_st]["amt"] += _amt or 0
+    state_dist = sorted(_state_agg.items(), key=lambda kv: -kv[1]["cnt"])[:15]
+    return [(_s, _v["cnt"], _v["amt"]) for _s, _v in state_dist]
+
+
+def _view_analytics_impl():
+    try:
+        log_usage("view_analytics")
+    except Exception as e:
+        logger.exception(f"UsageLog view_analytics error: {e}")
+
+    # ── Summary KPIs ──────────────────────────────────────────────────
+    kpis = _analytics_kpis()
+
+    # ── Per-file breakdown (all important numbers) ────────────────────
+    file_rows = _analytics_file_rows()
 
     # ── Layer-wise distribution ───────────────────────────────────────
     layer_dist = (
@@ -5693,28 +5991,7 @@ def _view_analytics_impl():
     )
 
     # ── State-wise distribution ───────────────────────────────────────
-    # Derive state from each IFSC via the local memoised IFSC table, NOT the cached
-    # Transaction.state column — that column is only filled lazily (when a case's
-    # state-wise summary is opened), so it was mostly NULL and this table showed empty.
-    # Aggregate by unique IFSC -> one O(1) lookup each.
-    from ifsc_utils import get_ifsc_info as _gii
-
-    _ifsc_rows = (
-        db.session.query(
-            Transaction.ifsc_code, func.count(Transaction.id).label("cnt"), func.sum(Transaction.amount).label("amt")
-        )
-        .filter(Transaction.ifsc_code.isnot(None))
-        .group_by(Transaction.ifsc_code)
-        .all()
-    )
-    _state_agg = defaultdict(lambda: {"cnt": 0, "amt": 0.0})
-    for _ifsc, _cnt, _amt in _ifsc_rows:
-        _info = _gii(_ifsc) or {}
-        _st = (str(_info.get("STATE") or _info.get("State") or "").strip().title()) or "Unknown"
-        _state_agg[_st]["cnt"] += _cnt
-        _state_agg[_st]["amt"] += _amt or 0
-    state_dist = sorted(_state_agg.items(), key=lambda kv: -kv[1]["cnt"])[:15]
-    state_dist = [(_s, _v["cnt"], _v["amt"]) for _s, _v in state_dist]
+    state_dist = _analytics_state_dist()
 
     # ── Officer upload stats ──────────────────────────────────────────
     officer_stats = (
@@ -5728,10 +6005,6 @@ def _view_analytics_impl():
         .order_by(desc("uploads"))
         .all()
     )
-
-    # ── ATM / Cheque withdrawal counts ───────────────────────────────
-    atm_count = db.session.query(func.count(Transaction.id)).filter(Transaction.atm_id.isnot(None)).scalar() or 0
-    cheque_count = db.session.query(func.count(Transaction.id)).filter(Transaction.cheque_no.isnot(None)).scalar() or 0
 
     # ── State/District/Bank breakdowns (items 2-7), officer scope, repeated toggle ──
     _sel_officer = request.args.get("officer", type=int)
@@ -5755,20 +6028,8 @@ def _view_analytics_impl():
         all_cases=_all_cases,
         officer_list=officer_list,
         sel_officer=_sel_officer,
-        # KPIs
-        total_files=total_files,
-        total_txns=total_txns,
-        total_amount=total_amount,
-        disputed_amt=disputed_amt,
-        hold_amt=hold_amt,
-        hold_count=hold_count,
-        unique_accts=unique_accts,
-        unique_banks=unique_banks,
-        unique_states=unique_states,
-        max_layer=max_layer,
-        active_officers=active_officers,
-        atm_count=atm_count,
-        cheque_count=cheque_count,
+        # KPIs (unpacked dict keeps the template variable names unchanged)
+        **kpis,
         # Tables
         file_rows=file_rows,
         layer_dist=layer_dist,
@@ -6160,6 +6421,319 @@ def request_too_large(error):
 # ---------------------------------------------------------------------------
 
 
+# Fix: SonarCloud python:S3776 — download_fundtrail_pdf (complexity 70) is decomposed
+# into a small renderer class; every drawing call, constant and branch is verbatim.
+class _FundtrailPdf:
+    # ---------- neutral palette ----------
+    NAVY = colors.HexColor("#0a2e63")
+    GOLD = colors.HexColor("#f5b301")
+    INK = colors.HexColor("#0f172a")
+    LABELC = colors.HexColor("#475569")
+    MUTED = colors.HexColor("#64748b")
+    LINEC = colors.HexColor("#e2e8f0")
+    SHADOW = colors.HexColor("#e6ebf2")
+    CARDBG = colors.HexColor("#f8fafc")
+    HEADSUB = colors.HexColor("#c7d6f0")
+
+    # ---------- MEANING colours (each colour carries meaning) ----------
+    # Victim = orange, intermediate layers = cream, last / on-hold = red.
+    V_BG = colors.HexColor("#F59E0B")
+    V_AC = colors.HexColor("#d97706")
+    V_TI = colors.HexColor("#7c2d12")
+    M_BG = colors.HexColor("#fcfaf9")
+    M_AC = colors.HexColor("#94a3b8")
+    M_TI = colors.HexColor("#334155")
+    H_BG = colors.HexColor("#F86262")
+    H_AC = colors.HexColor("#b91c1c")
+    H_TI = colors.HexColor("#7f1d1d")
+
+    MARGIN = 50
+    HEAD_H = 94
+    BOX_W = 360
+    PAD = 16
+    LINE_H = 15
+    LABEL_W = 104
+
+    def __init__(self, buffer, ack_no, nodes):
+        self.c = canvas.Canvas(buffer, pagesize=A4)
+        self.width, self.height = A4
+        self.ack_no = ack_no
+        self.nodes = nodes
+        self.x = (self.width - self.BOX_W) / 2.0
+
+    @staticmethod
+    def _to_f(v):
+        try:
+            return float(v)
+        except Exception:
+            return None
+
+    @classmethod
+    def fmt_money(cls, v):
+        n = cls._to_f(v)
+        if n is None:
+            return str(v)
+        neg = n < 0
+        n = abs(n)
+        ip, dec = ("%.2f" % n).split(".")
+        if len(ip) > 3:
+            ip = re.sub(r"(\d)(?=(\d\d)+$)", r"\1,", ip[:-3]) + "," + ip[-3:]
+        return ("-" if neg else "") + "Rs. " + ip + "." + dec
+
+    def wrap(self, text, font, size, maxw):
+        out = []
+        for raw in str(text).split("\n"):
+            cur = ""
+            for w in raw.split(" "):
+                t = (cur + " " + w).strip()
+                if not cur or self.c.stringWidth(t, font, size) <= maxw:
+                    cur = t
+                else:
+                    out.append(cur)
+                    cur = w
+            out.append(cur)
+        return out or [""]
+
+    def draw_band(self):
+        c, width, height = self.c, self.width, self.height
+        # official government letterhead: emblem + titles on a deep-navy band
+        c.setFillColor(self.NAVY)
+        c.rect(0, height - self.HEAD_H, width, self.HEAD_H, fill=1, stroke=0)
+        c.setFillColor(self.GOLD)
+        c.rect(0, height - self.HEAD_H, width, 3, fill=1, stroke=0)
+        logo = os.path.join(app.root_path, "static", "org_logo.png")
+        try:
+            c.drawImage(
+                logo,
+                self.MARGIN,
+                height - self.HEAD_H + (self.HEAD_H - 58) / 2.0,
+                width=58,
+                height=58,
+                preserveAspectRatio=True,
+                mask="auto",
+            )
+        except Exception:
+            pass
+        tx = self.MARGIN + 72
+        c.setFillColor(self.GOLD)
+        c.setFont("Helvetica-Bold", 8)
+        c.drawString(tx, height - 32, "ORGANISATION ADDRESS")
+        c.setFillColor(colors.white)
+        c.setFont("Helvetica-Bold", 17)
+        c.drawString(tx, height - 52, "Investigating Organisation")
+        c.setFillColor(self.HEADSUB)
+        c.setFont("Helvetica", 9.5)
+        c.drawString(tx, height - 70, "Fund Trail Analysis  -  Put-On-Hold Money Trail")
+        c.setFillColor(colors.white)
+        c.setFont("Helvetica-Bold", 9)
+        c.drawRightString(width - self.MARGIN, height - 34, "Ack No: %s" % self.ack_no)
+        c.setFillColor(self.HEADSUB)
+        c.setFont("Helvetica", 8.5)
+        c.drawRightString(width - self.MARGIN, height - 50, "Generated " + datetime.now().strftime(DATETIME_DISPLAY_FORMAT))
+        c.setFillColor(self.HEADSUB)
+        c.setFont("Helvetica-Bold", 7.5)
+        c.drawRightString(width - self.MARGIN, height - 65, "CONFIDENTIAL")
+
+    def draw_footer(self):
+        c, width = self.c, self.width
+        c.setStrokeColor(self.LINEC)
+        c.setLineWidth(0.8)
+        c.line(self.MARGIN, 42, width - self.MARGIN, 42)
+        c.setFillColor(self.MUTED)
+        c.setFont("Helvetica", 8)
+        c.drawString(self.MARGIN, 30, "CONFIDENTIAL  -  For authorised investigation use only")
+        c.drawRightString(width - self.MARGIN, 30, "Computer-generated  ·  Page %d" % c.getPageNumber())
+
+    def draw_summary(self, y_top):
+        c, width = self.c, self.width
+        # summary-of-findings stat row (forensic reports lead with the key numbers)
+        accounts = len(self.nodes)
+        disputed = max([self._to_f(n.get("disputed_amount")) or 0 for n in self.nodes] or [0])
+        hold = self._to_f(self.nodes[-1].get("hold_amount")) or 0
+        cards = [
+            ("On-Hold / Frozen", self.fmt_money(hold), self.H_AC),
+            (COL_DISPUTED, self.fmt_money(disputed), self.V_AC),
+            ("Accounts Traced", str(accounts), self.NAVY),
+        ]
+        gap = 12
+        ch = 52
+        cw = (width - 2 * self.MARGIN - 2 * gap) / 3.0
+        cx = self.MARGIN
+        for label, value, accent in cards:
+            c.setFillColor(self.SHADOW)
+            c.roundRect(cx + 1.5, y_top - ch - 1.5, cw, ch, 9, fill=1, stroke=0)
+            c.setFillColor(self.CARDBG)
+            c.setStrokeColor(self.LINEC)
+            c.setLineWidth(1)
+            c.roundRect(cx, y_top - ch, cw, ch, 9, fill=1, stroke=1)
+            c.setFillColor(accent)
+            c.roundRect(cx, y_top - ch, 4, ch, 2, fill=1, stroke=0)
+            fs = 14.0
+            while fs > 8 and c.stringWidth(value, "Helvetica-Bold", fs) > cw - 24:
+                fs -= 0.5
+            c.setFillColor(self.INK)
+            c.setFont("Helvetica-Bold", fs)
+            c.drawString(cx + 14, y_top - 26, value)
+            c.setFillColor(self.MUTED)
+            c.setFont("Helvetica", 7.5)
+            c.drawString(cx + 14, y_top - 42, label.upper())
+            cx += cw + gap
+        return y_top - ch
+
+    def draw_legend(self, y):
+        c = self.c
+        items = [(self.V_BG, "Victim"), (self.M_BG, "Intermediate"), (self.H_BG, "On-Hold / Frozen")]
+        lx = self.MARGIN
+        for col, lab in items:
+            c.setFillColor(col)
+            c.setStrokeColor(self.LINEC)
+            c.setLineWidth(0.8)
+            c.roundRect(lx, y - 8, 11, 11, 2.5, fill=1, stroke=1)
+            c.setFillColor(self.LABELC)
+            c.setFont("Helvetica", 8.5)
+            c.drawString(lx + 16, y - 6, lab)
+            lx += 16 + c.stringWidth(lab, "Helvetica", 8.5) + 22
+
+    def begin_page(self, first):
+        self.draw_band()
+        self.draw_footer()
+        yy = self.height - self.HEAD_H - 26
+        if first:
+            yy = self.draw_summary(yy)
+            self.draw_legend(yy - 22)
+            yy = yy - 46
+        return yy
+
+    def node_style(self, i):
+        if i == 0:
+            return self.V_BG, self.V_AC, self.V_TI, "VICTIM ACCOUNT"
+        if i == len(self.nodes) - 1:
+            return self.H_BG, self.H_AC, self.H_TI, "ON HOLD"
+        return self.M_BG, self.M_AC, self.M_TI, "LAYER %d" % i
+
+    def node_rows(self, node, i):
+        rows = [(COL_ACCOUNT_NO, node.get("account_number", "N/A")), ("Bank", node.get("bank", BANK_UNKNOWN))]
+        if i != 0:
+            rows += [
+                ("Branch", node.get("branch", "Unknown")),
+                ("IFSC", node.get("ifsc", "N/A")),
+                ("Txn ID", node.get("txn_id", "N/A")),
+                ("Transacted", self.fmt_money(node.get("amount", "0"))),
+                ("Disputed", self.fmt_money(node.get("disputed_amount", "0"))),
+            ]
+        if i == len(self.nodes) - 1 and node.get("hold_amount"):
+            rows += [("On-Hold Amt", self.fmt_money(node.get("hold_amount")))]
+        return rows
+
+    def node_display_lines(self, node, i):
+        value_maxw = self.BOX_W - self.PAD * 2 - self.LABEL_W
+        disp = []
+        for label, value in self.node_rows(node, i):
+            wl = self.wrap(value, "Helvetica", 10, value_maxw)
+            disp.append((label, wl[0]))
+            for extra in wl[1:]:
+                disp.append((None, extra))
+        return disp
+
+    def draw_node_card(self, top, box_h, disp, i):
+        c, x = self.c, self.x
+        bg, accent, tcolor, badge = self.node_style(i)
+        # soft drop shadow
+        c.setFillColor(self.SHADOW)
+        c.roundRect(x + 2.5, top - box_h - 3.5, self.BOX_W, box_h, 14, fill=1, stroke=0)
+        # card body
+        c.setFillColor(bg)
+        c.setStrokeColor(self.LINEC)
+        c.setLineWidth(1.2)
+        c.roundRect(x, top - box_h, self.BOX_W, box_h, 14, fill=1, stroke=1)
+        # left accent rail
+        c.setFillColor(accent)
+        c.roundRect(x, top - box_h, 6, box_h, 3, fill=1, stroke=0)
+
+        # header row: pill badge + node index
+        by = top - self.PAD - 10
+        pw = c.stringWidth(badge, "Helvetica-Bold", 8.5) + 18
+        c.setFillColor(accent)
+        c.roundRect(x + self.PAD + 4, by - 3, pw, 17, 8.5, fill=1, stroke=0)
+        c.setFillColor(colors.white)
+        c.setFont("Helvetica-Bold", 8.5)
+        c.drawString(x + self.PAD + 13, by + 1.5, badge)
+        c.setFillColor(tcolor)
+        c.setFont("Helvetica-Bold", 10)
+        c.drawRightString(x + self.BOX_W - self.PAD, by + 1.5, "#%d" % i)
+        # divider
+        c.setStrokeColor(accent)
+        c.setLineWidth(0.8)
+        c.line(x + self.PAD, by - 12, x + self.BOX_W - self.PAD, by - 12)
+
+        ry = by - 28
+        for label, value in disp:
+            if label is not None:
+                c.setFillColor(self.LABELC)
+                c.setFont("Helvetica", 9)
+                c.drawString(x + self.PAD + 6, ry, label.upper())
+            c.setFillColor(self.INK)
+            c.setFont("Helvetica", 10)
+            c.drawString(x + self.PAD + 6 + self.LABEL_W, ry, value)
+            ry -= self.LINE_H
+
+    def draw_connector(self, top, box_h, i):
+        """Connector to next layer, labelled with the amount that moved (fund-flow).
+        Returns the next y."""
+        c, width = self.c, self.width
+        if i < len(self.nodes) - 1:
+            ax = width / 2.0
+            c.setStrokeColor(self.MUTED)
+            c.setLineWidth(1.4)
+            c.line(ax, top - box_h, ax, top - box_h - 30)
+            amt = self.fmt_money(self.nodes[i + 1].get("amount", "0"))
+            if amt and amt not in ("Rs. 0.00", "0"):
+                pw = c.stringWidth(amt, "Helvetica-Bold", 8) + 16
+                c.setFillColor(colors.white)
+                c.setStrokeColor(self.LINEC)
+                c.setLineWidth(0.8)
+                c.roundRect(ax - pw / 2.0, top - box_h - 22, pw, 14, 7, fill=1, stroke=1)
+                c.setFillColor(self.LABELC)
+                c.setFont("Helvetica-Bold", 8)
+                c.drawCentredString(ax, top - box_h - 18, amt)
+            ah = top - box_h - 30
+            c.setStrokeColor(self.MUTED)
+            c.line(ax, ah, ax - 4, ah + 6)
+            c.line(ax, ah, ax + 4, ah + 6)
+            return top - box_h - 42
+        return top - box_h - 20
+
+    def draw_attestation(self, y):
+        c, width = self.c, self.width
+        # ---------- attestation block (government form) ----------
+        if y < 110:
+            c.showPage()
+            y = self.begin_page(False)
+        c.setFillColor(self.MUTED)
+        c.setFont("Helvetica-Oblique", 7.5)
+        c.drawString(self.MARGIN, y - 24, "Verified from FundTrail records as on date of generation.")
+        c.setStrokeColor(self.INK)
+        c.setLineWidth(0.8)
+        c.line(width - self.MARGIN - 190, y - 22, width - self.MARGIN, y - 22)
+        c.setFillColor(self.LABELC)
+        c.setFont("Helvetica", 8.5)
+        c.drawRightString(width - self.MARGIN, y - 34, "Signature of Investigating Officer")
+
+    def render(self):
+        y = self.begin_page(True)
+        for i, node in enumerate(self.nodes):
+            disp = self.node_display_lines(node, i)
+            box_h = self.PAD + 20 + 14 + len(disp) * self.LINE_H + self.PAD
+            if y - box_h < 58:
+                self.c.showPage()
+                y = self.begin_page(False)
+            top = y
+            self.draw_node_card(top, box_h, disp, i)
+            y = self.draw_connector(top, box_h, i)
+        self.draw_attestation(y)
+        self.c.save()
+
+
 @app.route("/download_fundtrail_pdf", methods=["POST"])
 @login_required
 def download_fundtrail_pdf():
@@ -6180,292 +6754,7 @@ def download_fundtrail_pdf():
             check_case_access(ack_no)
 
         buffer = io.BytesIO()
-        c = canvas.Canvas(buffer, pagesize=A4)
-        width, height = A4
-
-        # ---------- neutral palette ----------
-        NAVY = colors.HexColor("#0a2e63")
-        GOLD = colors.HexColor("#f5b301")
-        INK = colors.HexColor("#0f172a")
-        LABELC = colors.HexColor("#475569")
-        MUTED = colors.HexColor("#64748b")
-        LINEC = colors.HexColor("#e2e8f0")
-        SHADOW = colors.HexColor("#e6ebf2")
-        CARDBG = colors.HexColor("#f8fafc")
-        HEADSUB = colors.HexColor("#c7d6f0")
-
-        # ---------- MEANING colours (each colour carries meaning) ----------
-        # Victim = orange, intermediate layers = cream, last / on-hold = red.
-        V_BG = colors.HexColor("#F59E0B")
-        V_AC = colors.HexColor("#d97706")
-        V_TI = colors.HexColor("#7c2d12")
-        M_BG = colors.HexColor("#fcfaf9")
-        M_AC = colors.HexColor("#94a3b8")
-        M_TI = colors.HexColor("#334155")
-        H_BG = colors.HexColor("#F86262")
-        H_AC = colors.HexColor("#b91c1c")
-        H_TI = colors.HexColor("#7f1d1d")
-
-        MARGIN = 50
-        HEAD_H = 94
-        BOX_W = 360
-        x = (width - BOX_W) / 2.0
-        PAD = 16
-        LINE_H = 15
-        LABEL_W = 104
-
-        def _to_f(v):
-            try:
-                return float(v)
-            except Exception:
-                return None
-
-        def fmt_money(v):
-            n = _to_f(v)
-            if n is None:
-                return str(v)
-            neg = n < 0
-            n = abs(n)
-            ip, dec = ("%.2f" % n).split(".")
-            if len(ip) > 3:
-                ip = re.sub(r"(\d)(?=(\d\d)+$)", r"\1,", ip[:-3]) + "," + ip[-3:]
-            return ("-" if neg else "") + "Rs. " + ip + "." + dec
-
-        def wrap(text, font, size, maxw):
-            out = []
-            for raw in str(text).split("\n"):
-                cur = ""
-                for w in raw.split(" "):
-                    t = (cur + " " + w).strip()
-                    if not cur or c.stringWidth(t, font, size) <= maxw:
-                        cur = t
-                    else:
-                        out.append(cur)
-                        cur = w
-                out.append(cur)
-            return out or [""]
-
-        def draw_band():
-            # official government letterhead: emblem + titles on a deep-navy band
-            c.setFillColor(NAVY)
-            c.rect(0, height - HEAD_H, width, HEAD_H, fill=1, stroke=0)
-            c.setFillColor(GOLD)
-            c.rect(0, height - HEAD_H, width, 3, fill=1, stroke=0)
-            logo = os.path.join(app.root_path, "static", "org_logo.png")
-            try:
-                c.drawImage(
-                    logo,
-                    MARGIN,
-                    height - HEAD_H + (HEAD_H - 58) / 2.0,
-                    width=58,
-                    height=58,
-                    preserveAspectRatio=True,
-                    mask="auto",
-                )
-            except Exception:
-                pass
-            tx = MARGIN + 72
-            c.setFillColor(GOLD)
-            c.setFont("Helvetica-Bold", 8)
-            c.drawString(tx, height - 32, "ORGANISATION ADDRESS")
-            c.setFillColor(colors.white)
-            c.setFont("Helvetica-Bold", 17)
-            c.drawString(tx, height - 52, "Investigating Organisation")
-            c.setFillColor(HEADSUB)
-            c.setFont("Helvetica", 9.5)
-            c.drawString(tx, height - 70, "Fund Trail Analysis  -  Put-On-Hold Money Trail")
-            c.setFillColor(colors.white)
-            c.setFont("Helvetica-Bold", 9)
-            c.drawRightString(width - MARGIN, height - 34, "Ack No: %s" % ack_no)
-            c.setFillColor(HEADSUB)
-            c.setFont("Helvetica", 8.5)
-            c.drawRightString(width - MARGIN, height - 50, "Generated " + datetime.now().strftime(DATETIME_DISPLAY_FORMAT))
-            c.setFillColor(HEADSUB)
-            c.setFont("Helvetica-Bold", 7.5)
-            c.drawRightString(width - MARGIN, height - 65, "CONFIDENTIAL")
-
-        def draw_footer():
-            c.setStrokeColor(LINEC)
-            c.setLineWidth(0.8)
-            c.line(MARGIN, 42, width - MARGIN, 42)
-            c.setFillColor(MUTED)
-            c.setFont("Helvetica", 8)
-            c.drawString(MARGIN, 30, "CONFIDENTIAL  -  For authorised investigation use only")
-            c.drawRightString(width - MARGIN, 30, "Computer-generated  ·  Page %d" % c.getPageNumber())
-
-        def draw_summary(y_top):
-            # summary-of-findings stat row (forensic reports lead with the key numbers)
-            accounts = len(nodes)
-            disputed = max([_to_f(n.get("disputed_amount")) or 0 for n in nodes] or [0])
-            hold = _to_f(nodes[-1].get("hold_amount")) or 0
-            cards = [
-                ("On-Hold / Frozen", fmt_money(hold), H_AC),
-                (COL_DISPUTED, fmt_money(disputed), V_AC),
-                ("Accounts Traced", str(accounts), NAVY),
-            ]
-            gap = 12
-            ch = 52
-            cw = (width - 2 * MARGIN - 2 * gap) / 3.0
-            cx = MARGIN
-            for label, value, accent in cards:
-                c.setFillColor(SHADOW)
-                c.roundRect(cx + 1.5, y_top - ch - 1.5, cw, ch, 9, fill=1, stroke=0)
-                c.setFillColor(CARDBG)
-                c.setStrokeColor(LINEC)
-                c.setLineWidth(1)
-                c.roundRect(cx, y_top - ch, cw, ch, 9, fill=1, stroke=1)
-                c.setFillColor(accent)
-                c.roundRect(cx, y_top - ch, 4, ch, 2, fill=1, stroke=0)
-                fs = 14.0
-                while fs > 8 and c.stringWidth(value, "Helvetica-Bold", fs) > cw - 24:
-                    fs -= 0.5
-                c.setFillColor(INK)
-                c.setFont("Helvetica-Bold", fs)
-                c.drawString(cx + 14, y_top - 26, value)
-                c.setFillColor(MUTED)
-                c.setFont("Helvetica", 7.5)
-                c.drawString(cx + 14, y_top - 42, label.upper())
-                cx += cw + gap
-            return y_top - ch
-
-        def draw_legend(y):
-            items = [(V_BG, "Victim"), (M_BG, "Intermediate"), (H_BG, "On-Hold / Frozen")]
-            lx = MARGIN
-            for col, lab in items:
-                c.setFillColor(col)
-                c.setStrokeColor(LINEC)
-                c.setLineWidth(0.8)
-                c.roundRect(lx, y - 8, 11, 11, 2.5, fill=1, stroke=1)
-                c.setFillColor(LABELC)
-                c.setFont("Helvetica", 8.5)
-                c.drawString(lx + 16, y - 6, lab)
-                lx += 16 + c.stringWidth(lab, "Helvetica", 8.5) + 22
-
-        def begin_page(first):
-            draw_band()
-            draw_footer()
-            yy = height - HEAD_H - 26
-            if first:
-                yy = draw_summary(yy)
-                draw_legend(yy - 22)
-                yy = yy - 46
-            return yy
-
-        y = begin_page(True)
-
-        for i, node in enumerate(nodes):
-            if i == 0:
-                bg, accent, tcolor, badge = V_BG, V_AC, V_TI, "VICTIM ACCOUNT"
-            elif i == len(nodes) - 1:
-                bg, accent, tcolor, badge = H_BG, H_AC, H_TI, "ON HOLD"
-            else:
-                bg, accent, tcolor, badge = M_BG, M_AC, M_TI, "LAYER %d" % i
-
-            rows = [(COL_ACCOUNT_NO, node.get("account_number", "N/A")), ("Bank", node.get("bank", BANK_UNKNOWN))]
-            if i != 0:
-                rows += [
-                    ("Branch", node.get("branch", "Unknown")),
-                    ("IFSC", node.get("ifsc", "N/A")),
-                    ("Txn ID", node.get("txn_id", "N/A")),
-                    ("Transacted", fmt_money(node.get("amount", "0"))),
-                    ("Disputed", fmt_money(node.get("disputed_amount", "0"))),
-                ]
-            if i == len(nodes) - 1 and node.get("hold_amount"):
-                rows += [("On-Hold Amt", fmt_money(node.get("hold_amount")))]
-
-            value_maxw = BOX_W - PAD * 2 - LABEL_W
-            disp = []
-            for label, value in rows:
-                wl = wrap(value, "Helvetica", 10, value_maxw)
-                disp.append((label, wl[0]))
-                for extra in wl[1:]:
-                    disp.append((None, extra))
-
-            box_h = PAD + 20 + 14 + len(disp) * LINE_H + PAD
-
-            if y - box_h < 58:
-                c.showPage()
-                y = begin_page(False)
-
-            top = y
-            # soft drop shadow
-            c.setFillColor(SHADOW)
-            c.roundRect(x + 2.5, top - box_h - 3.5, BOX_W, box_h, 14, fill=1, stroke=0)
-            # card body
-            c.setFillColor(bg)
-            c.setStrokeColor(LINEC)
-            c.setLineWidth(1.2)
-            c.roundRect(x, top - box_h, BOX_W, box_h, 14, fill=1, stroke=1)
-            # left accent rail
-            c.setFillColor(accent)
-            c.roundRect(x, top - box_h, 6, box_h, 3, fill=1, stroke=0)
-
-            # header row: pill badge + node index
-            by = top - PAD - 10
-            pw = c.stringWidth(badge, "Helvetica-Bold", 8.5) + 18
-            c.setFillColor(accent)
-            c.roundRect(x + PAD + 4, by - 3, pw, 17, 8.5, fill=1, stroke=0)
-            c.setFillColor(colors.white)
-            c.setFont("Helvetica-Bold", 8.5)
-            c.drawString(x + PAD + 13, by + 1.5, badge)
-            c.setFillColor(tcolor)
-            c.setFont("Helvetica-Bold", 10)
-            c.drawRightString(x + BOX_W - PAD, by + 1.5, "#%d" % i)
-            # divider
-            c.setStrokeColor(accent)
-            c.setLineWidth(0.8)
-            c.line(x + PAD, by - 12, x + BOX_W - PAD, by - 12)
-
-            ry = by - 28
-            for label, value in disp:
-                if label is not None:
-                    c.setFillColor(LABELC)
-                    c.setFont("Helvetica", 9)
-                    c.drawString(x + PAD + 6, ry, label.upper())
-                c.setFillColor(INK)
-                c.setFont("Helvetica", 10)
-                c.drawString(x + PAD + 6 + LABEL_W, ry, value)
-                ry -= LINE_H
-
-            # connector to next layer, labelled with the amount that moved (fund-flow)
-            if i < len(nodes) - 1:
-                ax = width / 2.0
-                c.setStrokeColor(MUTED)
-                c.setLineWidth(1.4)
-                c.line(ax, top - box_h, ax, top - box_h - 30)
-                amt = fmt_money(nodes[i + 1].get("amount", "0"))
-                if amt and amt not in ("Rs. 0.00", "0"):
-                    pw = c.stringWidth(amt, "Helvetica-Bold", 8) + 16
-                    c.setFillColor(colors.white)
-                    c.setStrokeColor(LINEC)
-                    c.setLineWidth(0.8)
-                    c.roundRect(ax - pw / 2.0, top - box_h - 22, pw, 14, 7, fill=1, stroke=1)
-                    c.setFillColor(LABELC)
-                    c.setFont("Helvetica-Bold", 8)
-                    c.drawCentredString(ax, top - box_h - 18, amt)
-                ah = top - box_h - 30
-                c.setStrokeColor(MUTED)
-                c.line(ax, ah, ax - 4, ah + 6)
-                c.line(ax, ah, ax + 4, ah + 6)
-                y = top - box_h - 42
-            else:
-                y = top - box_h - 20
-
-        # ---------- attestation block (government form) ----------
-        if y < 110:
-            c.showPage()
-            y = begin_page(False)
-        c.setFillColor(MUTED)
-        c.setFont("Helvetica-Oblique", 7.5)
-        c.drawString(MARGIN, y - 24, "Verified from FundTrail records as on date of generation.")
-        c.setStrokeColor(INK)
-        c.setLineWidth(0.8)
-        c.line(width - MARGIN - 190, y - 22, width - MARGIN, y - 22)
-        c.setFillColor(LABELC)
-        c.setFont("Helvetica", 8.5)
-        c.drawRightString(width - MARGIN, y - 34, "Signature of Investigating Officer")
-
-        c.save()
+        _FundtrailPdf(buffer, ack_no, nodes).render()
         buffer.seek(0)
 
         filename = f"FundTrail_{ack_no}.pdf"
@@ -6838,6 +7127,10 @@ def download_letters_zip(ack_no):
     return send_file(buf, mimetype="application/zip", as_attachment=True, download_name=f"Letters_{ack}.zip")
 
 
+# Fix: SonarCloud python:S1192 — placeholder sheet text used by every empty export frame
+_NO_DATA = "no data"
+
+
 def _analytics_export_frames(uploader=None):
     """Build the DataFrames for the Excel export. When `uploader`
     is set, restrict to that officer's uploads (officer self-export)."""
@@ -6920,14 +7213,14 @@ def _send_analytics_xlsx(uploader=None, label="analytics"):
 
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as xw:
-        (summary if not summary.empty else pd.DataFrame({"info": ["no data"]})).to_excel(
+        (summary if not summary.empty else pd.DataFrame({"info": [_NO_DATA]})).to_excel(
             xw, sheet_name="Case Summary", index=False
         )
-        (txns if not txns.empty else pd.DataFrame({"info": ["no data"]})).to_excel(
+        (txns if not txns.empty else pd.DataFrame({"info": [_NO_DATA]})).to_excel(
             xw, sheet_name="Transactions", index=False
         )
         for _name, _rows in _extra_sheets:
-            (pd.DataFrame(_rows) if _rows else pd.DataFrame({"info": ["no data"]})).to_excel(
+            (pd.DataFrame(_rows) if _rows else pd.DataFrame({"info": [_NO_DATA]})).to_excel(
                 xw, sheet_name=_name, index=False
             )
     buf.seek(0)
@@ -7036,7 +7329,7 @@ def analytics_kpi_download(kpi):
     cols, rows = _kpi_dataframe(kpi, _kpi_uploader_scope())
     if cols is None:
         abort(404)
-    df = pd.DataFrame(rows, columns=cols) if rows else pd.DataFrame({"info": ["no data"]})
+    df = pd.DataFrame(rows, columns=cols) if rows else pd.DataFrame({"info": [_NO_DATA]})
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as xw:
         df.to_excel(xw, sheet_name=kpi[:31], index=False)
@@ -7114,33 +7407,23 @@ def refund_dashboard():
 AUDIT_PAGE_SIZE = 50
 
 
-@app.route("/audit_logs", methods=["GET"])
-@login_required
-@admin_required
-def audit_logs():
-    """Searchable, paginated viewer over the UsageLog audit trail."""
-    page = max(request.args.get("page", 1, type=int), 1)
-    f_user = sanitize_text(request.args.get("user", ""), 100)
-    f_action = sanitize_text(request.args.get("action", ""), 100)
-    f_ack = sanitize_text(request.args.get("ack", ""), 100)
-    # Date/time range filter — values come from <input type="datetime-local"> ("from"/"to").
-    f_from = sanitize_text(request.args.get("from", ""), 40)
-    f_to = sanitize_text(request.args.get("to", ""), 40)
+# Fix: SonarCloud python:S3776 — date parsing + query building extracted from audit_logs
+def _parse_audit_dt(s, end=False):
+    """Parse an IST wall-clock filter value to a UTC datetime (UsageLog.timestamp
+    is stored in UTC). `end=True` returns an EXCLUSIVE upper bound: +1 minute for
+    minute-precision inputs, +1 day for date-only inputs (whole end day included)."""
+    for fmt in ("%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            dt = datetime.strptime(s, fmt)
+        except ValueError:
+            continue
+        if end:
+            dt += timedelta(days=1) if fmt == "%Y-%m-%d" else timedelta(minutes=1)
+        return dt - timedelta(hours=5, minutes=30)
+    return None
 
-    def _parse_audit_dt(s, end=False):
-        """Parse an IST wall-clock filter value to a UTC datetime (UsageLog.timestamp
-        is stored in UTC). `end=True` returns an EXCLUSIVE upper bound: +1 minute for
-        minute-precision inputs, +1 day for date-only inputs (whole end day included)."""
-        for fmt in ("%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
-            try:
-                dt = datetime.strptime(s, fmt)
-            except ValueError:
-                continue
-            if end:
-                dt += timedelta(days=1) if fmt == "%Y-%m-%d" else timedelta(minutes=1)
-            return dt - timedelta(hours=5, minutes=30)
-        return None
 
+def _audit_logs_query(f_user, f_action, f_ack, f_from, f_to):
     q = UsageLog.query
     if f_user:
         q = q.filter(UsageLog.username.ilike(f"%{f_user}%"))
@@ -7154,6 +7437,23 @@ def audit_logs():
         q = q.filter(UsageLog.timestamp >= _dt_from)
     if _dt_to:
         q = q.filter(UsageLog.timestamp < _dt_to)
+    return q
+
+
+@app.route("/audit_logs", methods=["GET"])
+@login_required
+@admin_required
+def audit_logs():
+    """Searchable, paginated viewer over the UsageLog audit trail."""
+    page = max(request.args.get("page", 1, type=int), 1)
+    f_user = sanitize_text(request.args.get("user", ""), 100)
+    f_action = sanitize_text(request.args.get("action", ""), 100)
+    f_ack = sanitize_text(request.args.get("ack", ""), 100)
+    # Date/time range filter — values come from <input type="datetime-local"> ("from"/"to").
+    f_from = sanitize_text(request.args.get("from", ""), 40)
+    f_to = sanitize_text(request.args.get("to", ""), 40)
+
+    q = _audit_logs_query(f_user, f_action, f_ack, f_from, f_to)
     total = q.count()
     logs = q.order_by(UsageLog.timestamp.desc()).offset((page - 1) * AUDIT_PAGE_SIZE).limit(AUDIT_PAGE_SIZE).all()
     pages = max((total + AUDIT_PAGE_SIZE - 1) // AUDIT_PAGE_SIZE, 1)

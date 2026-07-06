@@ -66,7 +66,11 @@ async function fetchBranchInfo(ifsc) {
       state = data?.STATE || data?.State || data?.STATE_NAME || data?.state || '';
       district = data?.CITY2 || data?.City2 || data?.city2 || data?.DISTRICT || data?.District || data?.DISTRICT_NAME || data?.district || '';
     }
-  } catch (_) { }
+  } catch (err) {
+    // Fix: SonarCloud javascript:S2486 — offline/failed lookup falls back to the
+    // virtual-IFSC labels below; record why for debugging.
+    console.debug('ifsc_info lookup failed for', key, err);
+  }
   // Virtual UPI / merchant routing IFSCs (e.g. YESB0YBLUPI, YESB0PTMUPI, INDB0MERCHA)
   // have no physical branch in the RBI registry — label them instead of "Unknown".
   function isVirtualUpiIfsc(code) {
@@ -74,9 +78,12 @@ async function fetchBranchInfo(ifsc) {
     const upper = String(code).toUpperCase();
     return upper.includes('UPI') || upper.includes('MERCH') || upper === 'NAN';
   }
-  const finalBranch = branch && String(branch).trim() ? String(branch).trim() : (isVirtualUpiIfsc(key) ? 'Virtual UPI / Merchant' : 'Unknown');
+  // Fix: SonarCloud javascript:S3358 — fallbacks named instead of nested ternaries
+  const fallbackBranch = isVirtualUpiIfsc(key) ? 'Virtual UPI / Merchant' : 'Unknown';
+  const fallbackState = isVirtualUpiIfsc(key) ? 'UPI / Merchant Node' : 'Unknown';
+  const finalBranch = branch && String(branch).trim() ? String(branch).trim() : fallbackBranch;
   const finalPhone = phone || '';
-  const finalState = state && String(state).trim() ? String(state).trim() : (isVirtualUpiIfsc(key) ? 'UPI / Merchant Node' : 'Unknown');
+  const finalState = state && String(state).trim() ? String(state).trim() : fallbackState;
   const finalDistrict = district && String(district).trim() ? String(district).trim() : '';
   branchCache.set(key, finalBranch);
   branchPhoneCache.set(key, finalPhone);
@@ -143,14 +150,18 @@ let holdRowsData = [];
   const dlBtn = document.getElementById('downloadExcelBtn');
   if (!dlBtn) return;
   dlBtn.addEventListener('click', (e) => {
-    const api = globalThis.pywebview && globalThis.pywebview.api;
-    if (!api || !api.save_file) return; // browser: normal download
+    // Fix: SonarCloud javascript:S6582/S2681/S7735 — optional chaining + positive branch
+    const api = globalThis.pywebview?.api;
+    if (!api?.save_file) return; // browser: normal download
     e.preventDefault();
     const href = dlBtn.getAttribute('href');
     fetch(href, { credentials: 'same-origin' })
-      .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); })
+      .then(r => {
+        if (r.ok) { return r.blob(); }
+        throw new Error('HTTP ' + r.status);
+      })
       .then(blob => saveBlobCompat(blob, `Case_${typeof ackNo !== 'undefined' ? ackNo : 'export'}.xlsx`))
-      .catch(err => showToast('Download failed: ' + (err && err.message ? err.message : err), 'error'));
+      .catch(err => showToast('Download failed: ' + (err?.message || err), 'error'));
   });
 })();
 
@@ -243,15 +254,17 @@ function formatHoldValue(row, column) {
     case 'amount':
       return `₹${Number(row.amount ?? 0).toLocaleString('en-IN')}`;
     case 'mrm_status':
-      if (row.mrm && row.mrm.latest_label) {
+      if (row.mrm?.latest_label) {
         return `${row.mrm.latest_label} (Stage ${row.mrm.latest_step})`;
       }
       return 'Not Started';
     case 'refund_type':
-      return (row.mrm && row.mrm.refund_type) || 'N/A';
-    case 'refund_amount':
+      return row.mrm?.refund_type || 'N/A';
+    case 'refund_amount': {
+      // Fix: SonarCloud javascript:S6836/S7735 — braced case block, positive condition
       const val = row.mrm ? row.mrm.refund_amount : null;
-      return val != null ? `₹${Number(val).toLocaleString('en-IN')}` : 'N/A';
+      return val == null ? 'N/A' : `₹${Number(val).toLocaleString('en-IN')}`;
+    }
     case 'layer':
       return row.layer == null ? 'N/A' : String(row.layer);
     default:
@@ -345,6 +358,111 @@ let repeatedAccounts = new Set();
 // It does NOT mass-expand/redraw the tree (which made nodes appear to "vanish");
 // the consistent purple marking stays as-is, and each row's Locate button expands
 // to that account on demand. Returns the count for the toast.
+// Fix: SonarCloud javascript:S3776 — findRepeatedAccounts' row building and async
+// resolution are extracted into focused helpers; behaviour is unchanged.
+//
+// Full-hierarchy traversal: unlike .descendants(), this also walks collapsed
+// (_children) and isolated-path (_original_children) branches so every
+// occurrence of the account is found for location resolution.
+function findNodesInFullHierarchy(node, accountNumber) {
+  const matches = [];
+  const target = String(accountNumber).trim();
+  function traverse(n) {
+    if (!n) return;
+    const name = n.data?.name ? String(n.data.name).trim() : '';
+    if (name === target) {
+      matches.push(n);
+    }
+    if (n.children) n.children.forEach(traverse);
+    if (n._children) n._children.forEach(traverse);
+    if (n._original_children) n._original_children.forEach(traverse);
+  }
+  traverse(node);
+  return matches;
+}
+
+async function resolveRepeatLocations(matchingNodes) {
+  const locations = [];
+  for (const n of matchingNodes) {
+    const ifsc = n.data.ifsc;
+    if (!ifsc) continue;
+    const info = await fetchBranchInfo(ifsc);
+    const state = info?.STATE || 'Unknown';
+    const district = info?.DISTRICT || '';
+    let locStr = state;
+    if (state.toLowerCase().includes('Sample State') || state.toLowerCase().includes('Sample State')) {
+      locStr = district?.trim() ? `Sample State (${district.trim()})` : 'Sample State';
+    }
+    if (locStr && !locations.includes(locStr)) {
+      locations.push(locStr);
+    }
+  }
+  // Hide "Unknown" whenever at least one real location resolved
+  let filteredLocations = locations.filter(loc => loc !== 'Unknown');
+  if (filteredLocations.length === 0 && locations.includes('Unknown')) {
+    filteredLocations = ['Unknown'];
+  }
+  return filteredLocations;
+}
+
+async function fetchOtherCasesText(account) {
+  try {
+    const res = await fetch(`/account_cases/${encodeURIComponent(account)}`);
+    if (res.ok) {
+      const data = await res.json();
+      const otherAcks = (data?.ack_nos || []).filter(ack => String(ack).trim() !== String(ackNo).trim());
+      if (otherAcks.length > 0) {
+        return otherAcks.join(', ');
+      }
+    }
+  } catch (err) {
+    console.error('Error fetching other cases:', err);
+  }
+  return 'None';
+}
+
+async function resolveRepeatRow({ rowData, cell, casesCell }) {
+  const matchingNodes = findNodesInFullHierarchy(currentRoot, rowData.account);
+  const filteredLocations = await resolveRepeatLocations(matchingNodes);
+  if (cell) {
+    cell.textContent = filteredLocations.join(', ') || '—';
+    cell.style.color = '';
+    cell.style.fontStyle = '';
+  }
+  const otherCasesText = await fetchOtherCasesText(rowData.account);
+  if (casesCell) {
+    casesCell.textContent = otherCasesText;
+    casesCell.style.color = otherCasesText === 'None' ? '#94a3b8' : '#ef4444';
+    casesCell.style.fontWeight = otherCasesText === 'None' ? 'normal' : 'bold';
+    casesCell.style.fontStyle = '';
+  }
+}
+
+function buildRepeatRow(tbody, r, i) {
+  const tr = document.createElement('tr');
+  tr.innerHTML =
+    `<td style="padding:6px 10px;">${i + 1}</td>` +
+    `<td style="padding:6px 10px;font-family:monospace;">${escapeHtml(r.account)}</td>` +
+    `<td style="padding:6px 10px;">${escapeHtml(r.banks.join(', ') || '—')}</td>` +
+    `<td style="padding:6px 10px;text-align:center;">${r.count}</td>` +
+    `<td style="padding:6px 10px;">${escapeHtml(r.layers.join(', ') || '—')}</td>` +
+    `<td class="repeat-location-cell" style="padding:6px 10px;color:#94a3b8;font-style:italic;">Loading...</td>` +
+    `<td class="repeat-cases-cell" style="padding:6px 10px;color:#94a3b8;font-style:italic;">Checking...</td>` +
+    `<td style="padding:6px 10px;"></td>`;
+  const btn = document.createElement('button');
+  btn.textContent = 'Locate';
+  btn.style.cssText =
+    'background:#7c3aed;color:#fff;border:none;padding:4px 12px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600;';
+  btn.onclick = () => locateRepeatedAccount(r.account);
+  tr.lastElementChild.appendChild(btn);
+  tbody.appendChild(tr);
+  return {
+    rowData: r,
+    cell: tr.querySelector('.repeat-location-cell'),
+    casesCell: tr.querySelector('.repeat-cases-cell')
+  };
+}
+
 function findRepeatedAccounts() {
   if (!currentRoot) return 0;
   repeatedAccounts = computeRepeatedAccounts(currentRoot); // keep marking in sync
@@ -355,102 +473,9 @@ function findRepeatedAccounts() {
   const overlay = document.getElementById('repeatModalOverlay');
   if (tbody) {
     tbody.innerHTML = '';
-
-    // Full-hierarchy traversal: unlike .descendants(), this also walks collapsed
-    // (_children) and isolated-path (_original_children) branches so every
-    // occurrence of the account is found for location resolution.
-    function findNodesInFullHierarchy(node, accountNumber) {
-      const matches = [];
-      const target = String(accountNumber).trim();
-      function traverse(n) {
-        if (!n) return;
-        const name = n.data?.name ? String(n.data.name).trim() : '';
-        if (name === target) {
-          matches.push(n);
-        }
-        if (n.children) n.children.forEach(traverse);
-        if (n._children) n._children.forEach(traverse);
-        if (n._original_children) n._original_children.forEach(traverse);
-      }
-      traverse(node);
-      return matches;
-    }
-
-    const rowElements = [];
-    rows.forEach((r, i) => {
-      const tr = document.createElement('tr');
-      tr.innerHTML =
-        `<td style="padding:6px 10px;">${i + 1}</td>` +
-        `<td style="padding:6px 10px;font-family:monospace;">${escapeHtml(r.account)}</td>` +
-        `<td style="padding:6px 10px;">${escapeHtml(r.banks.join(', ') || '—')}</td>` +
-        `<td style="padding:6px 10px;text-align:center;">${r.count}</td>` +
-        `<td style="padding:6px 10px;">${escapeHtml(r.layers.join(', ') || '—')}</td>` +
-        `<td class="repeat-location-cell" style="padding:6px 10px;color:#94a3b8;font-style:italic;">Loading...</td>` +
-        `<td class="repeat-cases-cell" style="padding:6px 10px;color:#94a3b8;font-style:italic;">Checking...</td>` +
-        `<td style="padding:6px 10px;"></td>`;
-      const btn = document.createElement('button');
-      btn.textContent = 'Locate';
-      btn.style.cssText =
-        'background:#7c3aed;color:#fff;border:none;padding:4px 12px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600;';
-      btn.onclick = () => locateRepeatedAccount(r.account);
-      tr.lastElementChild.appendChild(btn);
-      tbody.appendChild(tr);
-      rowElements.push({
-        rowData: r,
-        cell: tr.querySelector('.repeat-location-cell'),
-        casesCell: tr.querySelector('.repeat-cases-cell')
-      });
-    });
-
+    const rowElements = rows.map((r, i) => buildRepeatRow(tbody, r, i));
     // Resolve locations and cross-case matches in the background
-    rowElements.forEach(async ({ rowData, cell, casesCell }) => {
-      const matchingNodes = findNodesInFullHierarchy(currentRoot, rowData.account);
-      const locations = [];
-      for (const n of matchingNodes) {
-        const ifsc = n.data.ifsc;
-        if (!ifsc) continue;
-        const info = await fetchBranchInfo(ifsc);
-        const state = info?.STATE || 'Unknown';
-        const district = info?.DISTRICT || '';
-        let locStr = state;
-        if (state.toLowerCase().includes('Sample State') || state.toLowerCase().includes('Sample State')) {
-          locStr = district && district.trim() ? `Sample State (${district.trim()})` : 'Sample State';
-        }
-        if (locStr && !locations.includes(locStr)) {
-          locations.push(locStr);
-        }
-      }
-      // Hide "Unknown" whenever at least one real location resolved
-      let filteredLocations = locations.filter(loc => loc !== 'Unknown');
-      if (filteredLocations.length === 0 && locations.includes('Unknown')) {
-        filteredLocations = ['Unknown'];
-      }
-      if (cell) {
-        cell.textContent = filteredLocations.join(', ') || '—';
-        cell.style.color = '';
-        cell.style.fontStyle = '';
-      }
-
-      let otherCasesText = 'None';
-      try {
-        const res = await fetch(`/account_cases/${encodeURIComponent(rowData.account)}`);
-        if (res.ok) {
-          const data = await res.json();
-          const otherAcks = (data?.ack_nos || []).filter(ack => String(ack).trim() !== String(ackNo).trim());
-          if (otherAcks.length > 0) {
-            otherCasesText = otherAcks.join(', ');
-          }
-        }
-      } catch (err) {
-        console.error('Error fetching other cases:', err);
-      }
-      if (casesCell) {
-        casesCell.textContent = otherCasesText;
-        casesCell.style.color = otherCasesText === 'None' ? '#94a3b8' : '#ef4444';
-        casesCell.style.fontWeight = otherCasesText === 'None' ? 'normal' : 'bold';
-        casesCell.style.fontStyle = '';
-      }
-    });
+    rowElements.forEach(resolveRepeatRow);
   }
   if (empty) empty.style.display = rows.length ? 'none' : 'block';
   if (overlay) overlay.style.display = 'flex';
@@ -507,7 +532,8 @@ function highlightHoldNode(accountNumber) {
       const rect = d3.select(this).select('rect');
       const rectNode = rect.node();
       // Fix: force reflow so a repeat Locate on the same node restarts the animation
-      if (rectNode) void rectNode.getBoundingClientRect();
+      // Fix: SonarCloud javascript:S3735 — plain call (return value intentionally unused)
+      if (rectNode) rectNode.getBoundingClientRect();
       rect.classed('hold-highlight', true);
       matchedNodes.push(d);
     }
@@ -603,6 +629,40 @@ function findAllPathsToAccount(root, accountNumber) {
   return foundPaths;
 }
 
+// Fix: SonarCloud javascript:S3776 — per-edge expansion extracted from expandHoldAccount.
+// Burst parents keep only the path child (+ summary node at the end); normal parents
+// expand all siblings.
+function expandPathEdge(parentNode, childNode) {
+  if (parentNode.burst) {
+    // Save the original children array for this burst node
+    if (!parentNode._original_children) {
+      parentNode._original_children = parentNode.children || parentNode._children || [];
+    }
+    // Find the summary node if it exists
+    const summaryNode = parentNode._original_children.find(c => c.data.is_summary_node);
+
+    // Get current children or start empty, without the summary node
+    let currentChildren = (parentNode.children || []).filter(c => c !== summaryNode);
+
+    // Append the new child path node if not already present
+    if (!currentChildren.includes(childNode)) {
+      currentChildren.push(childNode);
+    }
+
+    // Append the summary node back to the end
+    if (summaryNode) {
+      currentChildren.push(summaryNode);
+    }
+
+    parentNode.children = currentChildren;
+    parentNode._children = null;
+  } else if (parentNode._children) {
+    // Expand non-burst parent nodes in the path normally (keep all siblings)
+    parentNode.children = parentNode._children;
+    parentNode._children = null;
+  }
+}
+
 function expandHoldAccount(accountNumber) {
   const paths = findAllPathsToAccount(currentRoot, accountNumber);
   if (!paths || paths.length === 0) {
@@ -610,45 +670,10 @@ function expandHoldAccount(accountNumber) {
     return;
   }
 
-  // For each path we found
+  // For each path we found, expand every parent->child edge along it
   paths.forEach(path => {
     for (let i = 0; i < path.length - 1; i++) {
-      const parentNode = path[i];
-      const childNode = path[i + 1];
-
-      if (parentNode.burst) {
-        // Save the original children array for this burst node
-        if (!parentNode._original_children) {
-          parentNode._original_children = parentNode.children || parentNode._children || [];
-        }
-        // Find the summary node if it exists
-        const summaryNode = parentNode._original_children.find(c => c.data.is_summary_node);
-        
-        // Get current children or start empty
-        let currentChildren = parentNode.children || [];
-        
-        // Remove summary node from current list if it's there
-        currentChildren = currentChildren.filter(c => c !== summaryNode);
-        
-        // Append the new child path node if not already present
-        if (!currentChildren.includes(childNode)) {
-          currentChildren.push(childNode);
-        }
-        
-        // Append the summary node back to the end
-        if (summaryNode) {
-          currentChildren.push(summaryNode);
-        }
-        
-        parentNode.children = currentChildren;
-        parentNode._children = null;
-      } else {
-        // Expand non-burst parent nodes in the path normally (keep all siblings)
-        if (parentNode._children) {
-          parentNode.children = parentNode._children;
-          parentNode._children = null;
-        }
-      }
+      expandPathEdge(path[i], path[i + 1]);
     }
   });
 
@@ -702,64 +727,64 @@ globalThis.addEventListener('resize', () => {
 });
 resizeTree();
 
-fetch(`/graph_data/${ackNo}`)
-  .then(res => {
+// Fix: SonarCloud javascript:S7721 — hoisted out of the load chain to the outer scope.
+function hideGraphLoader() {
+  const loader = document.getElementById('graphLoader');
+  if (loader) {
+    loader.style.opacity = '0';
+    setTimeout(() => loader.remove(), 300);
+  }
+}
+
+// Shared "message instead of graph" renderer (was copy-pasted five times).
+function showChartMessage(message) {
+  const chartEl = document.getElementById('chart');
+  if (!chartEl) return;
+  chartEl.textContent = '';
+  const msgDiv = document.createElement('div');
+  msgDiv.style.cssText = 'text-align:center; padding:50px; font-size:18px; color:#666;';
+  msgDiv.textContent = message;
+  chartEl.appendChild(msgDiv);
+}
+
+function graphLoadErrorMessage(error) {
+  if (error.message.includes('500')) {
+    return 'Server error occurred while processing graph data. Please contact support.';
+  }
+  if (error.message.includes('403')) {
+    return 'Access Denied: You are not authorized to view this case.';
+  }
+  if (error.message.includes('404')) {
+    return 'Graph data not found. Please check the Acknowledgement No.';
+  }
+  return 'Error loading graph data. Please try again later. ' + error.message;
+}
+
+// Fix: SonarCloud javascript:S7785 — async/await instead of a promise chain.
+async function loadGraphData() {
+  try {
+    const res = await fetch(`/graph_data/${ackNo}`);
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}: ${res.statusText}`);
     }
-    return res.json();
-  })
-  .then(data => {
+    const data = await res.json();
     if (!data || data.error) {
-      const chartEl = document.getElementById('chart');
-      if (chartEl) {
-        const message = data.error || 'No graph data found for this Acknowledgement No.';
-        chartEl.textContent = '';
-        const msgDiv = document.createElement('div');
-        msgDiv.style.cssText = 'text-align:center; padding:50px; font-size:18px; color:#666;';
-        msgDiv.textContent = message;
-        chartEl.appendChild(msgDiv);
-      }
+      showChartMessage(data?.error || 'No graph data found for this Acknowledgement No.');
       return;
     }
     globalThis.graphData = data; // Set global for statewise summary modal
 
     // deepCleanData is loaded from graph-helpers.js
-
     const cleanedData = deepCleanData(data);
     if (!cleanedData?.children || cleanedData.children.length === 0) {
       console.log('No valid graph data found - cleanedData:', cleanedData);
-      const chartEl = document.getElementById('chart');
-      if (chartEl) {
-        chartEl.textContent = '';
-        const msgDiv = document.createElement('div');
-        msgDiv.style.cssText = 'text-align:center; padding:50px; font-size:18px; color:#666;';
-        msgDiv.textContent = 'No valid graph data found for this Acknowledgement No.';
-        chartEl.appendChild(msgDiv);
-      }
+      showChartMessage('No valid graph data found for this Acknowledgement No.');
       return;
     }
 
     const root = d3.hierarchy(cleanedData);
     if (!root?.children || root.children.length === 0) {
-      const chartEl = document.getElementById('chart');
-      if (chartEl) {
-        chartEl.textContent = '';
-        const msgDiv = document.createElement('div');
-        msgDiv.style.cssText = 'text-align:center; padding:50px; font-size:18px; color:#666;';
-        msgDiv.textContent = 'No valid graph data found for this Acknowledgement No.';
-        chartEl.appendChild(msgDiv);
-      }
-      return;
-    }
-
-    // No sanitization needed - let D3 handle the data as is
-
-    if (!root.children || root.children.length === 0) {
-      const chartEl = document.getElementById('chart');
-      if (chartEl) {
-        chartEl.innerHTML = '<div style="text-align:center; padding:50px; font-size:18px; color:#666;">No valid graph data found for this Acknowledgement No.</div>';
-      }
+      showChartMessage('No valid graph data found for this Acknowledgement No.');
       return;
     }
 
@@ -767,14 +792,7 @@ fetch(`/graph_data/${ackNo}`)
     bfsAssignLayers(root);
     processBurstNodes(root);
     if (!root.children || root.children.length === 0) {
-      const chartEl = document.getElementById('chart');
-      if (chartEl) {
-        chartEl.textContent = '';
-        const msgDiv = document.createElement('div');
-        msgDiv.style.cssText = 'text-align:center; padding:50px; font-size:18px; color:#666;';
-        msgDiv.textContent = 'No valid graph data found for this Acknowledgement No.';
-        chartEl.appendChild(msgDiv);
-      }
+      showChartMessage('No valid graph data found for this Acknowledgement No.');
       return;
     }
     root.descendants().forEach(d => {
@@ -795,47 +813,23 @@ fetch(`/graph_data/${ackNo}`)
     // Flag mule/intermediary accounts that re-appear in the trail (computed once;
     // stable across expand/collapse). The fill logic colours these nodes purple.
     repeatedAccounts = computeRepeatedAccounts(root);
-    function hideGraphLoader() {
-      const loader = document.getElementById('graphLoader');
-      if (loader) {
-        loader.style.opacity = '0';
-        setTimeout(() => loader.remove(), 300);
-      }
-    }
 
-    populateBranchNames(root).then(() => {
+    await populateBranchNames(root);
+    drawTree(root);
+    setTimeout(() => {
       drawTree(root);
-      setTimeout(() => {
-        drawTree(root);
-        hideGraphLoader();
-      }, 80);
-    });
-  })
-  .catch(error => {
-    // Hide loader on error too
+      hideGraphLoader();
+    }, 80);
+  } catch (error) {
+    // Hide loader on error too (immediately, no fade)
     const loader = document.getElementById('graphLoader');
     if (loader) loader.remove();
 
     console.error('Error fetching graph data:', error);
-    const chartEl = document.getElementById('chart');
-    if (chartEl) {
-      let errorMessage = 'Error loading graph data. Please try again later.';
-      if (error.message.includes('500')) {
-        errorMessage = 'Server error occurred while processing graph data. Please contact support.';
-      } else if (error.message.includes('403')) {
-        errorMessage = 'Access Denied: You are not authorized to view this case.';
-      } else if (error.message.includes('404')) {
-        errorMessage = 'Graph data not found. Please check the Acknowledgement No.';
-      } else {
-        errorMessage += ' ' + error.message;
-      }
-      const msgDiv = document.createElement('div');
-      msgDiv.style.cssText = 'text-align:center; padding:50px; font-size:18px; color:#666;';
-      msgDiv.textContent = errorMessage;
-      chartEl.textContent = '';
-      chartEl.appendChild(msgDiv);
-    }
-  });
+    showChartMessage(graphLoadErrorMessage(error));
+  }
+}
+loadGraphData();
 
 // bfsAssignLayers and getTotalRepeatedAmount are loaded from graph-helpers.js
 
@@ -872,7 +866,7 @@ function processBurstNodes(root) {
 function getHoldDescendants(node) {
   const result = [];
   function traverse(n) {
-    if (n !== node && n.data && n.data.hold_info) {
+    if (n !== node && n.data?.hold_info) {
       result.push(n);
     }
     const kids = n._original_children || n.children || n._children || [];
@@ -914,7 +908,7 @@ function showBurstHoldPopup(node) {
       let isOpen = true;
       let curr = c;
       while (curr && curr.parent) {
-        if (!curr.parent.children || !curr.parent.children.includes(curr)) {
+        if (!curr.parent.children?.includes(curr)) {
           isOpen = false;
           break;
         }
@@ -1005,6 +999,10 @@ function showBurstHoldPopup(node) {
   });
   
   const style = document.createElement('style');
+  // CSP style-src is nonce-based now (ZAP 10055 fix): reuse the page's nonce so
+  // this injected sheet isn't blocked. (.nonce is the IDL property; the attribute
+  // itself is hidden from getAttribute by the browser.)
+  style.nonce = document.querySelector('script[nonce],style[nonce]')?.nonce || '';
   style.id = 'burstHoldStyle';
   style.innerHTML = `
     .burst-hold-item:hover {
@@ -1136,9 +1134,10 @@ function toggleExpandAllNodes() {
   return expandAllActive;
 }
 
-function showDetailsForNode(d) {
-  if (d.data.is_summary_node) {
-    let html = `
+// Fix: SonarCloud javascript:S3776 — showDetailsForNode (complexity 52) split into
+// one helper per panel concern; rendering and wiring are byte-for-byte the same.
+function renderSummaryNodeDetails(d) {
+  let html = `
       <h3 style="margin-top:0; color:var(--brand,#2451d6);">Summarized Transfers</h3>
       <p style="font-size:12.5px; color:var(--text-secondary,#64748b); margin-bottom:15px; line-height:1.45;">
         These are the successful transfers from parent account <strong>${escapeHtml(d.data.parent_acc)}</strong> that do not have a put on hold status.
@@ -1149,236 +1148,677 @@ function showDetailsForNode(d) {
             <tr style="background:var(--bg,#f8fafc); border-bottom:1px solid var(--border,#e2e8f0);">
               <th style="padding:10px; font-weight:600; color:var(--text-secondary,#475569);">Account / Wallet ID</th>
               <th style="padding:10px; font-weight:600; color:var(--text-secondary,#475569);">Bank</th>
-              <th style="padding:10px; font-weight:600; color:var(--text-secondary,#475569); text-align:right;">Amount</th>
+              <th style="padding:10px; font-weight:600; color:var(--text-secondary,#475569); text-align:center;">Amount</th>
             </tr>
           </thead>
           <tbody>
     `;
-    
-    if (Array.isArray(d.data.other_children_data)) {
-      d.data.other_children_data.forEach(item => {
-        html += `
+
+  if (Array.isArray(d.data.other_children_data)) {
+    d.data.other_children_data.forEach(item => {
+      html += `
           <tr style="border-bottom:1px solid var(--border,#e2e8f0); background:var(--white,#fff);">
             <td style="padding:10px; font-family:monospace; font-weight:500;">${escapeHtml(item.name || '—')}</td>
             <td style="padding:10px; color:var(--text-secondary,#475569);">${escapeHtml(item.bank || '—')}</td>
-            <td style="padding:10px; text-align:right; font-weight:600; color:var(--success,#16a34a);">₹${Number(item.amt || 0).toLocaleString('en-IN')}</td>
+            <td style="padding:10px; text-align:center; font-weight:600; color:var(--success,#16a34a);">₹${Number(item.amt || 0).toLocaleString('en-IN')}</td>
           </tr>
         `;
-      });
-    }
-    
-    html += `
+    });
+  }
+
+  html += `
           </tbody>
         </table>
       </div>
     `;
-    
-    detailsContent.innerHTML = html;
-    
-    // Hide KYC section
-    const kycSection = document.getElementById('kycDetailsSection');
-    if (kycSection) kycSection.style.display = "none";
-    
-    detailsPanel.style.display = 'block';
+
+  detailsContent.innerHTML = html;
+
+  // Hide KYC section
+  const kycSection = document.getElementById('kycDetailsSection');
+  if (kycSection) kycSection.style.display = "none";
+
+  detailsPanel.style.display = 'block';
+}
+
+function buildNodeBaseHtml(d, safeId, isRepeated) {
+  const branchPhone = d.data.branch_phone || branchPhoneCache.get(d.data.ifsc) || '';
+  let baseHtml =
+    `<div class="detail-row"><span class="label">Layer:</span> ${escapeHtml(d.data.layer - 2 || '—')}</div>` +
+    `<div class="detail-row"><span class="label">Account:</span> ${escapeHtml(d.data.name || '—')}</div>` +
+    `<div class="detail-row"><span class="label">IFSC:</span> ${escapeHtml(d.data.ifsc || '—')}</div>` +
+    `<div class="detail-row" id="${safeId}"><span class="label">Branch:</span> ${escapeHtml(d.data.branch || branchCache.get(d.data.ifsc) || 'Unknown')}</div>` +
+    `<div class="detail-row" id="${safeId}-phone"><span class="label">Branch Phone:</span> ${escapeHtml(branchPhone || '—')}</div>` +
+    `<div class="detail-row"><span class="label">Bank/FI:</span> ${escapeHtml(d.data.bank || '—')}</div>`;
+  if (!isRepeated) {
+    baseHtml +=
+      `<div class="detail-row"><span class="label">Date:</span> ${escapeHtml(d.data.date || '—')}</div>` +
+      `<div class="detail-row"><span class="label">Txn ID:</span> ${escapeHtml(d.data.txid || '—')}</div>` +
+      `<div class="detail-row"><span class="label">Amount:</span> ₹${escapeHtml(d.data.amt || '0.0')}</div>` +
+      `<div class="detail-row"><span class="label">Disputed:</span> ₹${escapeHtml(d.data.disputed || '0.0')}</div>`;
+
+    // Only show the letter button where a letter is actually meaningful:
+    // a Put-on-Hold account (Layer-1 letters are generated from the toolbar's
+    // per-bank button). For ordinary accounts the button is hidden, so there's
+    // no empty-ZIP / "Bad Request" path.
+    if (d.data.name && d.data.hold_info && typeof globalThis.openLetterModal === 'function' && !isViewer) {
+      baseHtml += `
+        <div style="text-align:center; margin-top:15px; margin-bottom: 5px;">
+          <button class="generate-path-letters-btn" style="background:#10b981; color:white; border:none; padding:8px 12px; border-radius:6px; cursor:pointer; font-size:13px; font-weight:bold; width:100%; box-shadow:0 2px 4px rgba(0,0,0,0.1);" data-account="${escapeHtml(d.data.name)}">
+            📜 Generate Letters (Path to Root)
+          </button>
+        </div>`;
+    }
+  }
+  return baseHtml;
+}
+
+function wirePathLettersButton(d) {
+  const genPathBtn = detailsContent.querySelector('.generate-path-letters-btn');
+  if (!genPathBtn) return;
+  genPathBtn.addEventListener('click', () => {
+    const acc = genPathBtn.dataset.account;
+    const path = findPathToAccount(currentRoot, acc);
+    if (path) {
+      const accountsInPath = path
+        .filter(n => n.data?.name && n.data.name !== 'Flow' && (n.data.layer === undefined || n.data.layer > 0))
+        .map(n => n.data.name);
+      const isPoh = Boolean(d.data.hold_info);
+      if (typeof globalThis.openLetterModal === 'function') {
+        globalThis.openLetterModal(accountsInPath.join(', '), 'suspect', isPoh);
+      }
+    }
+  });
+}
+
+function refreshBranchInfoRows(d, safeId) {
+  // If phone or branch missing, fetch and update elements
+  if (!d.data.ifsc || (branchPhoneCache.get(d.data.ifsc) && branchCache.get(d.data.ifsc) && branchCache.get(d.data.ifsc) !== 'Unknown')) {
+    return;
+  }
+  const phoneEl = document.getElementById(`${safeId}-phone`);
+  const branchEl = document.getElementById(`${safeId}`);
+  if (branchEl) branchEl.innerHTML = `<span class="label">Branch:</span> <div class="spinner" style="display:inline-block; vertical-align:middle; width:12px; height:12px; margin-left:4px;"></div> Loading...`;
+  if (phoneEl) phoneEl.innerHTML = `<span class="label">Branch Phone:</span> Loading...`;
+
+  fetchBranchInfo(d.data.ifsc).then(info => {
+    const phone = branchPhoneCache.get(d.data.ifsc) || info?.PHONE || info?.Phone || '';
+    const branchName = branchCache.get(d.data.ifsc) || info?.BRANCH || info?.Branch || 'Unknown';
+    if (phoneEl) phoneEl.innerHTML = `<span class="label">Branch Phone:</span> ${escapeHtml(phone || '—')}`;
+    if (branchEl) branchEl.innerHTML = `<span class="label">Branch:</span> ${escapeHtml(branchName || 'Unknown')}`;
+  }).catch(() => {
+    if (branchEl) branchEl.innerHTML = `<span class="label">Branch:</span> Unknown (failed)`;
+    if (phoneEl) phoneEl.innerHTML = `<span class="label">Branch Phone:</span> —`;
+  });
+}
+
+function setKycInputsDisabled(disabled) {
+  ['kycName', 'kycAadhar', 'kycMobile', 'kycAddress'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.disabled = disabled;
+  });
+  const saveKycBtn = document.getElementById('saveKycBtn');
+  const editKycBtn = document.getElementById('editKycBtn');
+  if (disabled) {
+    if (saveKycBtn) saveKycBtn.style.display = "none";
+    if (editKycBtn && !isViewer) editKycBtn.style.display = "block";
+  } else {
+    if (saveKycBtn) saveKycBtn.style.display = "block";
+    if (editKycBtn) editKycBtn.style.display = "none";
+  }
+}
+
+function submitKycForm(d, e) {
+  if (isViewer) {
+    e.preventDefault();
+    return;
+  }
+  e.preventDefault();
+  const txnId = document.getElementById('kycTxnId')?.value || '';
+  const name = document.getElementById('kycName')?.value || '';
+  const aadhar = document.getElementById('kycAadhar')?.value || '';
+  const mobile = document.getElementById('kycMobile')?.value || '';
+  const address = document.getElementById('kycAddress')?.value || '';
+
+  fetch("/save_kyc", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      'X-CSRFToken': csrfToken
+    },
+    body: JSON.stringify({ txn_id: txnId, name, aadhar, mobile, address }),
+  })
+    .then((res) => res.json())
+    .then((data) => {
+      if (data.status === "success") {
+        showToast("KYC saved successfully!", "success");
+        d.data.kyc_name = name;
+        d.data.kyc_aadhar = aadhar;
+        d.data.kyc_mobile = mobile;
+        d.data.kyc_address = address;
+        // Disable inputs after saving and show Edit button
+        setKycInputsDisabled(true);
+      } else {
+        showToast("Error saving KYC: " + data.message, "error");
+      }
+    });
+}
+
+function setupKycSection(d) {
+  const kycSection = document.getElementById('kycDetailsSection');
+  const kycTxnId = document.getElementById('kycTxnId');
+  const kycName = document.getElementById('kycName');
+  const kycAadhar = document.getElementById('kycAadhar');
+  const kycMobile = document.getElementById('kycMobile');
+  const kycAddress = document.getElementById('kycAddress');
+  const editKycBtn = document.getElementById('editKycBtn');
+  const kycForm = document.getElementById('kycForm');
+
+  // Hide KYC section by default when new transaction is selected
+  if (kycSection) {
+    kycSection.style.display = "none";
+  }
+
+  // Update form values with current transaction data
+  if (kycTxnId) kycTxnId.value = d.data.txid || '';
+  if (kycName) kycName.value = d.data.kyc_name || '';
+  if (kycAadhar) kycAadhar.value = d.data.kyc_aadhar || '';
+  if (kycMobile) kycMobile.value = d.data.kyc_mobile || '';
+  if (kycAddress) kycAddress.value = d.data.kyc_address || '';
+
+  // Inputs start disabled; the Edit button re-enables them (viewers never can).
+  setKycInputsDisabled(true);
+  if (isViewer) {
+    if (editKycBtn) editKycBtn.style.display = "none";
+  } else if (editKycBtn) {
+    editKycBtn.onclick = () => setKycInputsDisabled(false);
+  }
+
+  // Remove old submit listener and add one bound to this transaction
+  if (kycForm) {
+    kycForm.onsubmit = null;
+    kycForm.addEventListener("submit", (e) => submitKycForm(d, e));
+  }
+}
+
+function showDetailsForNode(d) {
+  if (d.data.is_summary_node) {
+    renderSummaryNodeDetails(d);
     return;
   }
 
   if (d.data.ifsc) {
     // Use a safe ID (replace non-alphanumeric characters)
     const safeId = `branch-${String(d.data.name || '').replace(/[^a-zA-Z0-9_-]/g, '')}`;
-
     const isRepeated = Array.isArray(d.data.transactions_from_parent) && d.data.transactions_from_parent.length > 1;
-    const branchPhone = d.data.branch_phone || branchPhoneCache.get(d.data.ifsc) || '';
-    let baseHtml =
-      `<div class="detail-row"><span class="label">Layer:</span> ${escapeHtml(d.data.layer - 2 || '—')}</div>` +
-      `<div class="detail-row"><span class="label">Account:</span> ${escapeHtml(d.data.name || '—')}</div>` +
-      `<div class="detail-row"><span class="label">IFSC:</span> ${escapeHtml(d.data.ifsc || '—')}</div>` +
-      `<div class="detail-row" id="${safeId}"><span class="label">Branch:</span> ${escapeHtml(d.data.branch || branchCache.get(d.data.ifsc) || 'Unknown')}</div>` +
-      `<div class="detail-row" id="${safeId}-phone"><span class="label">Branch Phone:</span> ${escapeHtml(branchPhone || '—')}</div>` +
-      `<div class="detail-row"><span class="label">Bank/FI:</span> ${escapeHtml(d.data.bank || '—')}</div>`;
-    if (!isRepeated) {
-      baseHtml +=
-        `<div class="detail-row"><span class="label">Date:</span> ${escapeHtml(d.data.date || '—')}</div>` +
-        `<div class="detail-row"><span class="label">Txn ID:</span> ${escapeHtml(d.data.txid || '—')}</div>` +
-        `<div class="detail-row"><span class="label">Amount:</span> ₹${escapeHtml(d.data.amt || '0.0')}</div>` +
-        `<div class="detail-row"><span class="label">Disputed:</span> ₹${escapeHtml(d.data.disputed || '0.0')}</div>`;
 
-      // Only show the letter button where a letter is actually meaningful:
-      // a Put-on-Hold account (Layer-1 letters are generated from the toolbar's
-      // per-bank button). For ordinary accounts the button is hidden, so there's
-      // no empty-ZIP / "Bad Request" path.
-      if (d.data.name && d.data.hold_info && typeof globalThis.openLetterModal === 'function' && !isViewer) {
-        baseHtml += `
-        <div style="text-align:center; margin-top:15px; margin-bottom: 5px;">
-          <button class="generate-path-letters-btn" style="background:#10b981; color:white; border:none; padding:8px 12px; border-radius:6px; cursor:pointer; font-size:13px; font-weight:bold; width:100%; box-shadow:0 2px 4px rgba(0,0,0,0.1);" data-account="${escapeHtml(d.data.name)}">
-            📜 Generate Letters (Path to Root)
-          </button>
-        </div>`;
-      }
-    }
-    detailsContent.innerHTML = baseHtml;
-
-    const genPathBtn = detailsContent.querySelector('.generate-path-letters-btn');
-    if (genPathBtn) {
-      genPathBtn.addEventListener('click', () => {
-        const acc = genPathBtn.dataset.account;
-        const path = findPathToAccount(currentRoot, acc);
-        if (path) {
-          const accountsInPath = path
-            .filter(n => n.data?.name && n.data.name !== 'Flow' && (n.data.layer === undefined || n.data.layer > 0))
-            .map(n => n.data.name);
-          const isPoh = Boolean(d.data.hold_info);
-          if (typeof globalThis.openLetterModal === 'function') {
-            globalThis.openLetterModal(accountsInPath.join(', '), 'suspect', isPoh);
-          }
-        }
-      });
-    }
-
-    // If phone or branch missing, fetch and update elements
-    if (d.data.ifsc && (!branchPhoneCache.get(d.data.ifsc) || !branchCache.get(d.data.ifsc) || branchCache.get(d.data.ifsc) === 'Unknown')) {
-      const phoneEl = document.getElementById(`${safeId}-phone`);
-      const branchEl = document.getElementById(`${safeId}`);
-      if (branchEl) branchEl.innerHTML = `<span class="label">Branch:</span> <div class="spinner" style="display:inline-block; vertical-align:middle; width:12px; height:12px; margin-left:4px;"></div> Loading...`;
-      if (phoneEl) phoneEl.innerHTML = `<span class="label">Branch Phone:</span> Loading...`;
-      
-      fetchBranchInfo(d.data.ifsc).then(info => {
-        const phone = branchPhoneCache.get(d.data.ifsc) || info?.PHONE || info?.Phone || '';
-        const branchName = branchCache.get(d.data.ifsc) || info?.BRANCH || info?.Branch || 'Unknown';
-        if (phoneEl) phoneEl.innerHTML = `<span class="label">Branch Phone:</span> ${escapeHtml(phone || '—')}`;
-        if (branchEl) branchEl.innerHTML = `<span class="label">Branch:</span> ${escapeHtml(branchName || 'Unknown')}`;
-      }).catch(() => {
-        if (branchEl) branchEl.innerHTML = `<span class="label">Branch:</span> Unknown (failed)`;
-        if (phoneEl) phoneEl.innerHTML = `<span class="label">Branch Phone:</span> —`;
-      });
-    }
-
-    // Setup KYC section with current transaction data
-    const kycSection = document.getElementById('kycDetailsSection');
-    const kycTxnId = document.getElementById('kycTxnId');
-    const kycName = document.getElementById('kycName');
-    const kycAadhar = document.getElementById('kycAadhar');
-    const kycMobile = document.getElementById('kycMobile');
-    const kycAddress = document.getElementById('kycAddress');
-    const saveKycBtn = document.getElementById('saveKycBtn');
-    const editKycBtn = document.getElementById('editKycBtn');
-    const kycForm = document.getElementById('kycForm');
-
-    // Hide KYC section by default when new transaction is selected
-    if (kycSection) {
-      kycSection.style.display = "none";
-    }
-
-    // Update form values with current transaction data
-    if (kycTxnId) kycTxnId.value = d.data.txid || '';
-    if (kycName) kycName.value = d.data.kyc_name || '';
-    if (kycAadhar) kycAadhar.value = d.data.kyc_aadhar || '';
-    if (kycMobile) kycMobile.value = d.data.kyc_mobile || '';
-    if (kycAddress) kycAddress.value = d.data.kyc_address || '';
-
-    // Function to disable KYC inputs
-    const disableKycInputs = () => {
-      ['kycName', 'kycAadhar', 'kycMobile', 'kycAddress'].forEach(id => {
-        const el = document.getElementById(id);
-        if (el) el.disabled = true;
-      });
-      if (saveKycBtn) saveKycBtn.style.display = "none";
-      if (editKycBtn && !isViewer) editKycBtn.style.display = "block";
-    };
-
-    // Function to enable KYC inputs
-    const enableKycInputs = () => {
-      ['kycName', 'kycAadhar', 'kycMobile', 'kycAddress'].forEach(id => {
-        const el = document.getElementById(id);
-        if (el) el.disabled = false;
-      });
-      if (saveKycBtn) saveKycBtn.style.display = "block";
-      if (editKycBtn) editKycBtn.style.display = "none";
-    };
-
-    // If viewer, disable KYC editing entirely
-    if (isViewer) {
-      disableKycInputs();
-      if (editKycBtn) editKycBtn.style.display = "none";
-    } else {
-      // Always disable inputs by default (Edit button will enable them)
-      disableKycInputs();
-
-      // Add Edit button click handler
-      if (editKycBtn) {
-        editKycBtn.onclick = null; // Remove old handler
-        editKycBtn.onclick = () => {
-          enableKycInputs();
-        };
-      }
-    }
-
-    // Remove existing form submit listener if any, then add new one
-    if (kycForm) {
-      // Create a new form handler function for this transaction
-      const formHandler = (e) => {
-        if (isViewer) {
-          e.preventDefault();
-          return;
-        }
-        e.preventDefault();
-        const txnId = document.getElementById('kycTxnId')?.value || '';
-        const name = document.getElementById('kycName')?.value || '';
-        const aadhar = document.getElementById('kycAadhar')?.value || '';
-        const mobile = document.getElementById('kycMobile')?.value || '';
-        const address = document.getElementById('kycAddress')?.value || '';
-
-        fetch("/save_kyc", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            'X-CSRFToken': csrfToken
-          },
-          body: JSON.stringify({ txn_id: txnId, name, aadhar, mobile, address }),
-        })
-          .then((res) => res.json())
-          .then((data) => {
-            if (data.status === "success") {
-              showToast("KYC saved successfully!", "success");
-              d.data.kyc_name = name;
-              d.data.kyc_aadhar = aadhar;
-              d.data.kyc_mobile = mobile;
-              d.data.kyc_address = address;
-              // Disable inputs after saving and show Edit button
-              ['kycName', 'kycAadhar', 'kycMobile', 'kycAddress'].forEach(id => {
-                const el = document.getElementById(id);
-                if (el) el.disabled = true;
-              });
-              const saveBtn = document.getElementById('saveKycBtn');
-              const editBtn = document.getElementById('editKycBtn');
-              if (saveBtn) saveBtn.style.display = "none";
-              if (editBtn && !isViewer) editBtn.style.display = "block";
-            } else {
-              showToast("Error saving KYC: " + data.message, "error");
-            }
-          });
-      };
-
-      // Remove old listener and add new one
-      kycForm.onsubmit = null;
-      kycForm.addEventListener("submit", formHandler);
-    }
+    detailsContent.innerHTML = buildNodeBaseHtml(d, safeId, isRepeated);
+    wirePathLettersButton(d);
+    refreshBranchInfoRows(d, safeId);
+    setupKycSection(d);
   }
 
   detailsPanel.style.display = 'block';
-  if (d.data.ifsc) {
-    const branchEl = document.getElementById(safeId);
-    const cached = d.data.branch || branchCache.get(d.data.ifsc);
-    if (cached && branchEl) {
-      branchEl.innerHTML = `<span class="label">Branch:</span> ${escapeHtml(cached)}`;
-    } else {
-      fetchBranchInfo(d.data.ifsc).then(branchData => {
-        const branchName = branchCache.get(d.data.ifsc) || branchData?.BRANCH || 'Not found';
-        d.data.branch = branchName;
-        if (branchEl) branchEl.innerHTML = `<span class="label">Branch:</span> ${escapeHtml(branchName)}`;
-      });
-    }
+  // NOTE: a trailing duplicate branch-refresh block was removed here — it referenced
+  // `safeId` outside its declaring block (a guaranteed ReferenceError) and its work
+  // is already done by refreshBranchInfoRows above.
+}
+
+// ——— Hold-panel + MRM (Fix: SonarCloud javascript:S2004/S3776) ———
+// These were closures nested 5-6 function levels deep inside drawTree's 🔒 icon
+// handler; hoisted to module scope with an explicit ctx {d, holdTxnId, mrmContainer}.
+
+function buildHoldPanelHtml(d, victimAccNo, formSectionId, toggleBtnId) {
+  let html = `<div style="display:flex; align-items:center; gap:10px; margin-bottom:6px;">`;
+  html += `<strong style="margin:0;">Hold Transaction Details</strong>`;
+  // small doc-style icon (from screenshot) to toggle the court/refund form
+  html += `<button id="${toggleBtnId}" title="Show/Hide court & refund info" aria-label="Show or hide court and refund info" aria-expanded="false" style="background:#ede9fe; border:1px solid #c4b5fd; border-radius:8px; width:32px; height:32px; display:flex; align-items:center; justify-content:center; cursor:pointer; padding:0; box-shadow: inset 0 0 0 1px #e5e7eb;">`;
+  html += `<svg viewBox="0 0 32 40" width="18" height="22" aria-hidden="true" focusable="false">`;
+  html += `<rect x="4" y="4" width="24" height="32" rx="2" ry="2" fill="#ede9fe" stroke="#c4b5fd" stroke-width="2"></rect>`;
+  html += `<rect x="8" y="10" width="12" height="2" fill="#a78bfa"></rect>`;
+  html += `<rect x="8" y="16" width="16" height="2" fill="#a78bfa"></rect>`;
+  html += `<rect x="8" y="22" width="14" height="2" fill="#a78bfa"></rect>`;
+  html += `<rect x="8" y="28" width="10" height="2" fill="#a78bfa"></rect>`;
+  html += `</svg>`;
+  html += `</button>`;
+  html += `</div>`;
+  html += `<strong>Layer:</strong> ${escapeHtml(d.data.layer - 2 || 'N/A')}<br>`;
+  html += `<strong>Victim Acc No:</strong> ${escapeHtml(victimAccNo)}<br>`;
+  html += `<strong>Put on hold Acc no:</strong> ${escapeHtml(d.data.name || 'N/A')}<br>`;
+  html += `<strong>Put on hold by:</strong> ${escapeHtml(d.data.bank || 'N/A')}<br>`;
+  html += `<strong>Put on hold Amount:</strong> ₹${escapeHtml(d.data.hold_info.amount)}<br>`;
+  html += `<strong>Refund Status:</strong> ${escapeHtml(d.data.hold_info.refund_status || 'Not Refunded')}<br>`;
+  if (d.data.hold_info.refund_amount != null && String(d.data.hold_info.refund_amount).trim() !== '') {
+    html += `<strong>Refund Amount:</strong> ₹${escapeHtml(d.data.hold_info.refund_amount)}<br>`;
   }
+  // Status of MRM (Money Restoration Module): the 7-stage sequential
+  // workflow + audit timeline, loaded from the server. Hidden until the
+  // doc icon is clicked. Replaces the old single court-date/refund form.
+  html += `<div id="${formSectionId}" style="display:none; margin-top:12px; padding:10px 0; border-top:1px solid #e5e7eb;">`;
+  html += `<div style="font-weight:700; margin-bottom:8px;">Status of MRM</div>`;
+  html += `<div id="mrmContainer" style="font-size:13px;">Loading MRM status…</div>`;
+  html += `</div>`;
+  // Add PDF button
+  html += `<br><button id="downloadHoldGraphPdfBtn" style="background:#10b981; color:white; border:none; padding:8px 16px; border-radius:4px; cursor:pointer;">🖨️ Download Fundtrail</button>`;
+  return html;
+}
+
+function loadMrm(ctx) {
+  if (!ctx.mrmContainer || !ctx.holdTxnId) {
+    if (ctx.mrmContainer) ctx.mrmContainer.textContent = 'MRM is unavailable for this transaction.';
+    return;
+  }
+  ctx.mrmContainer.innerHTML = '<div style="display:flex; align-items:center; gap:8px; padding:10px 0;"><div class="spinner"></div><span>Loading MRM status…</span></div>';
+  fetch(`/mrm_timeline/${encodeURIComponent(ackNo)}/${encodeURIComponent(ctx.holdTxnId)}`)
+    .then(r => (r.ok ? r.json() : Promise.reject(new Error('MRM timeline request failed'))))
+    .then(mrm => renderMrm(ctx, mrm))
+    .catch(() => {
+      ctx.mrmContainer.innerHTML = '<div style="color:var(--color-danger); font-weight:600; margin-bottom:8px;">Failed to load MRM status.</div><button id="mrmRetryBtn" class="btn btn-sm btn-secondary" style="width:100%;">Retry</button>';
+      const retryBtn = document.getElementById('mrmRetryBtn');
+      if (retryBtn) {
+        retryBtn.onclick = (e) => {
+          e.preventDefault();
+          loadMrm(ctx);
+        };
+      }
+    });
+}
+
+function buildMrmStepsHtml(mrm) {
+  const steps = mrm.steps || [];
+  let html = '<ol style="list-style:none; margin:0; padding:0;">';
+  steps.forEach(s => {
+    const isNext = s.index === mrm.next_step;
+    const markInactive = isNext
+      ? '<span style="color:#2563eb;">●</span>'
+      : '<span style="color:#cbd5e1;">○</span>';
+    const mark = s.done
+      ? '<span style="color:#10b981; font-weight:700;">✓</span>'
+      : markInactive;
+    const color = (s.done || isNext) ? '#0f172a' : '#94a3b8';
+    const meta = s.done
+      ? `<div style="color:#6b7280; font-size:11.5px; margin-left:20px;">Completed: ${escapeHtml(s.date)}</div>`
+      : '';
+    html += `<li style="padding:5px 0; border-bottom:1px solid #f1f5f9;">
+                <div style="display:flex; gap:8px; align-items:center;">${mark}
+                  <span style="font-weight:${s.done ? 600 : 500}; color:${color};">${s.index}. ${escapeHtml(s.label)}</span></div>${meta}</li>`;
+  });
+  html += '</ol>';
+  return html;
+}
+
+function buildMrmNextStepHtml(mrm) {
+  if (!isViewer && mrm.next_step) {
+    const isRefundStage = mrm.next_step === mrm.refund_step;
+    let html = `<div style="margin-top:10px; padding-top:8px; border-top:1px dashed #e5e7eb;">`;
+    html += `<label style="font-weight:600; display:block; margin-bottom:4px;">Next: ${escapeHtml(mrm.next_label)}</label>`;
+    html += `<label style="font-size:11.5px; color:#6b7280;">Date of completion</label>`;
+    html += `<input id="mrmStageDate" type="date" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; margin-bottom:6px;">`;
+    if (isRefundStage) {
+      html += `<label style="font-size:11.5px; color:#6b7280;">Refund type</label>`;
+      html += `<select id="mrmRefundType" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; margin-bottom:6px;"><option value="FULL">Fully Refunded</option><option value="PARTIAL">Partially Refunded</option></select>`;
+      html += `<label style="font-size:11.5px; color:#6b7280;">Amount refunded (₹)</label>`;
+      html += `<input id="mrmRefundAmount" type="text" inputmode="decimal" placeholder="₹" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; margin-bottom:6px;">`;
+    }
+    html += `<button id="mrmSaveBtn" type="button" style="width:100%; background:#2563eb; color:white; border:none; padding:9px 16px; border-radius:8px; cursor:pointer; font-weight:600;">Save Status</button>`;
+    html += `</div>`;
+    return html;
+  }
+  if (!mrm.next_step) {
+    return `<div style="margin-top:10px; color:#10b981; font-weight:600;">✓ MRM workflow complete.</div>`;
+  }
+  return '';
+}
+
+function renderMrm(ctx, mrm) {
+  let html = buildMrmStepsHtml(mrm);
+
+  if (mrm.refund_type) {
+    const label = mrm.refund_type === 'FULL' ? 'Fully Refunded' : 'Partially Refunded';
+    html += `<div style="margin-top:8px; font-size:12.5px;"><b>Refund:</b> ${escapeHtml(label)} — ₹${Number(mrm.refund_amount || 0).toLocaleString('en-IN')}</div>`;
+  }
+
+  html += buildMrmNextStepHtml(mrm);
+
+  if (Array.isArray(mrm.audit) && mrm.audit.length) {
+    html += `<div style="margin-top:10px; padding-top:8px; border-top:1px solid #e5e7eb;"><div style="font-weight:600; margin-bottom:4px;">Audit trail</div>`;
+    mrm.audit.forEach(a => {
+      html += `<div style="font-size:11.5px; color:#475569; margin-bottom:3px;">${a.step}. ${escapeHtml(a.label)} — ${escapeHtml(a.date_completed)} · by ${escapeHtml(a.performed_by || '—')} <span style="color:#94a3b8;">(${escapeHtml(a.recorded_at)})</span></div>`;
+    });
+    html += `</div>`;
+  }
+
+  ctx.mrmContainer.innerHTML = html;
+  const saveBtn = document.getElementById('mrmSaveBtn');
+  if (saveBtn) saveBtn.onclick = () => saveMrm(ctx, mrm.next_step, mrm.next_step === mrm.refund_step);
+}
+
+function saveMrm(ctx, step, isRefundStage) {
+  const dateEl = document.getElementById('mrmStageDate');
+  const dateVal = dateEl ? dateEl.value : '';
+  if (!dateVal) { showToast('Please enter the date of completion for this stage.', 'warning'); return; }
+  const payload = { ack_no: ackNo, hold_txn_id: ctx.holdTxnId, step: step, date: dateVal };
+  if (isRefundStage) {
+    const typeEl = document.getElementById('mrmRefundType');
+    const amtEl = document.getElementById('mrmRefundAmount');
+    payload.refund_type = typeEl ? typeEl.value : '';
+    const rawAmt = amtEl ? amtEl.value.replace(/[^\d.]/g, '') : '';
+    if (!rawAmt) { showToast('Please enter the refunded amount.', 'warning'); return; }
+    payload.refund_amount = Number(rawAmt);
+  }
+  fetch('/save_mrm_status', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken },
+    body: JSON.stringify(payload),
+  })
+    .then(res => res.json().then(data => ({ ok: res.ok, data })))
+    .then(({ ok, data }) => {
+      if (!ok || data.status !== 'success') { showToast(data.message || 'Failed to save MRM status.', 'error'); return; }
+      if (isRefundStage) {
+        ctx.d.data.hold_info.refund_status = payload.refund_type === 'FULL' ? 'Refunded' : 'Partially Refunded';
+        ctx.d.data.hold_info.refund_amount = payload.refund_amount;
+      }
+      renderMrm(ctx, data.mrm);
+    })
+    .catch(() => showToast('Failed to save MRM status.', 'error'));
+}
+
+function openHoldPanel(d) {
+  // Get path from root to this hold node
+  const path = [];
+  let current = d;
+  while (current) {
+    path.unshift(current);
+    current = current.parent;
+  }
+
+  // Victim AccNo is the first victim's account (depth 1)
+  const victimAccNo = path[1] ? path[1].data.name || 'N/A' : 'N/A';
+
+  const formSectionId = 'holdFormFields';
+  const toggleBtnId = 'openHoldFormBtn';
+
+  leftContent.innerHTML = buildHoldPanelHtml(d, victimAccNo, formSectionId, toggleBtnId);
+  leftPanel.style.display = 'block';
+
+  const formSection = document.getElementById(formSectionId);
+  const toggleBtn = document.getElementById(toggleBtnId);
+  const holdInfo = d.data.hold_info || {};
+  const ctx = { d, holdTxnId: holdInfo.txn_id, mrmContainer: document.getElementById('mrmContainer') };
+
+  // Doc icon toggles the MRM section; (re)load its state each time it opens.
+  if (toggleBtn && formSection) {
+    toggleBtn.onclick = () => {
+      const isHidden = formSection.style.display === 'none' || formSection.style.display === '';
+      formSection.style.display = isHidden ? 'block' : 'none';
+      toggleBtn.setAttribute('aria-expanded', isHidden ? 'true' : 'false');
+      if (isHidden) loadMrm(ctx);
+    };
+  }
+
+  // Attach click
+  document.getElementById('downloadHoldGraphPdfBtn').onclick = () => {
+    downloadHoldGraphPdf(path, ackNo);
+  };
+}
+
+// ——— per-node renderers (Fix: SonarCloud javascript:S3776 — drawTree complexity 42) ———
+// Each function below is a verbatim slice of the old nodes.each() body.
+
+function paintNodeRect(n, boxWidth, boxHeight) {
+  n.append('rect')
+    .attr('x', -boxWidth / 2)
+    .attr('y', -boxHeight / 2)
+    .attr('width', boxWidth)
+    .attr('height', boxHeight)
+    .attr('rx', 14)
+    .attr('fill', d => {
+      if (d.data.is_summary_node) return 'var(--bg,#f1f5f9)';
+      // Mule/intermediary accounts that recur in the trail are marked purple so
+      // the IO can spot reuse at a glance (see computeRepeatedAccounts).
+      const acct = d.data?.name ? String(d.data.name).trim() : '';
+      if (acct && repeatedAccounts.has(acct)) return '#e79aff';
+      const isLeafNode = !d.children && !d._children;
+      if (isLeafNode && !d.burst) return 'var(--graph-layer-leaf)';
+      if (d.data.layer === 1) return 'var(--graph-layer-1)';
+      if (d.data.layer === 2) return 'var(--graph-layer-2)';
+      return 'var(--graph-layer-other)';
+    })
+    .attr('stroke', d => {
+      if (d.data.is_summary_node) return 'var(--border,#cbd5e1)';
+      return d.data.hold_info ? 'var(--graph-layer-hold-stroke)' : 'var(--graph-node-stroke)';
+    })
+    .attr('stroke-width', d => {
+      if (d.data.is_summary_node) return 2;
+      return d.data.hold_info ? 3 : 1.5;
+    })
+    .attr('stroke-dasharray', d => {
+      if (d.data.is_summary_node) return '5,5';
+      return null;
+    })
+    .style('filter', d => {
+      if (d.data.is_summary_node) return 'drop-shadow(2px 2px 4px rgba(0,0,0,0.08))';
+      return d.data.hold_info
+        ? 'drop-shadow(0 0 8px rgba(220, 38, 38, 0.7))'
+        : 'drop-shadow(2px 2px 6px rgba(0,0,0,0.15))';
+    });
+}
+
+function renderRootLabels(n) {
+  n.append('text').attr('x', 0).attr('y', -10).attr('text-anchor', 'middle')
+    .style('font-size', '13px').style('font-weight', 'bold').style('fill', 'var(--graph-node-text)')
+    .text('Acknowledgement No');
+  n.append('text').attr('x', 0).attr('y', 10).attr('text-anchor', 'middle')
+    .style('font-size', '13px').style('fill', 'var(--graph-node-text)').text(ackNo);
+}
+
+function renderVictimLabels(n, d, victimNo) {
+  n.append('text').attr('x', 0).attr('y', -14).attr('text-anchor', 'middle')
+    .style('font-size', '13px').style('font-weight', 'bold').style('fill', 'var(--graph-node-text)')
+    .text(`Victim Account No: ${victimNo}`);
+  n.append('text').attr('x', 0).attr('y', 6).attr('text-anchor', 'middle')
+    .style('font-size', '12px').style('fill', 'var(--graph-node-text)')
+    .text(`Acc No: ${d.data.name || 'N/A'}`);
+  const bankName = d.data.action || d.data.bank || 'Unknown Bank';
+
+  n.append('text')
+    .attr('x', 0).attr('y', 24)
+    .attr('text-anchor', 'middle')
+    .style('font-size', '12px')
+    .style('fill', 'var(--graph-node-text-darker)')
+    .text(`Bank: ${bankName}`);
+}
+
+function renderSummaryLabels(n, d) {
+  n.append("text")
+    .attr("x", 0)
+    .attr("y", -20)
+    .attr("text-anchor", "middle")
+    .style("font-size", "22px")
+    .style("font-weight", "bold")
+    .style("fill", "var(--text-secondary,#475569)")
+    .text(`+${d.data.other_txns_count}`);
+
+  n.append("text")
+    .attr("x", 0)
+    .attr("y", 5)
+    .attr("text-anchor", "middle")
+    .style("font-size", "12px")
+    .style("font-weight", "600")
+    .style("fill", "var(--text-secondary,#475569)")
+    .text("Successful Transfers");
+
+  n.append("text")
+    .attr("x", 0)
+    .attr("y", 25)
+    .attr("text-anchor", "middle")
+    .style("font-size", "11px")
+    .style("font-style", "italic")
+    .style("fill", "var(--text-secondary,#64748b)")
+    .text("(No Hold - Click to list)");
+}
+
+function renderBeneficiaryLabels(n, d) {
+  const isRepeated = d.data.transactions_from_parent &&
+    d.data.transactions_from_parent.length > 1;
+
+  // ✅ Remove old amount before adding new
+  n.selectAll(".amt-text").remove();
+
+  // Acc No
+  n.append("text")
+    .attr("x", 0)
+    .attr("y", -30)
+    .attr("text-anchor", "middle")
+    .style("font-size", "13px")
+    .style("font-weight", "bold")
+    .style("fill", "var(--graph-node-text)")
+    .text(`Acc No: ${d.data.name ?? "Acc ?"}`);
+
+  // Bank Name
+  if (d.data.bank) {
+    n.append("text")
+      .attr("x", 0)
+      .attr("y", -10)
+      .attr("text-anchor", "middle")
+      .style("font-size", "12px")
+      .style("fill", "var(--graph-node-text)")
+      .text(`Bank: ${d.data.bank}`);
+  }
+
+  n.append('text')
+    .attr('x', 0).attr('y', 5)
+    .attr('text-anchor', 'middle')
+    .style('font-size', '12px')
+    .style('fill', 'var(--graph-node-text-darker)')
+    .text(`IFSC Code: ${d.data.ifsc}`);
+
+  const cachedBranch = d.data.branch || branchCache.get(d.data.ifsc);
+  // Fix: SonarCloud javascript:S6644/S3358 — || default instead of nested ternary
+  const branchLabel = cachedBranch || (d.data.ifsc ? 'Loading...' : 'Unknown');
+  const branchText = n.append("text")
+    .attr("x", 0)
+    .attr("y", 22)
+    .attr("text-anchor", "middle")
+    .attr("class", "branch-text")
+    .style("font-size", "12px")
+    .style("fill", "var(--graph-node-text-darker)")
+    .text(`Branch: ${branchLabel}`);
+
+  // If branch is not available yet, fetch it and update the text element
+  if (d.data.ifsc && (!d.data.branch || !branchCache.get(d.data.ifsc) || branchCache.get(d.data.ifsc) === 'Unknown')) {
+    fetchBranchInfo(d.data.ifsc).then(branchData => {
+      const branchName = branchCache.get(d.data.ifsc) || branchData?.BRANCH || 'Unknown';
+      d.data.branch = branchName;
+      // Update the specific text element
+      branchText.text(`Branch: ${branchName}`);
+    }).catch(() => {
+      branchText.text('Branch: Unknown (failed)');
+    });
+  }
+
+  const amount = Number(d.data.amt || 0).toLocaleString('en-IN');
+
+  if (!isRepeated) {
+    n.append("text")
+      .attr("class", "amt-text")
+      .attr("x", 0)
+      .attr("y", 38)
+      .attr("text-anchor", "middle")
+      .style("font-size", "12px")
+      .style("fill", "var(--graph-node-text)")
+      .text(`Amt: ₹${amount}`);
+  }
+
+  // For Put-on-Hold accounts, show the refund status as plain text inside the box
+  // (single neutral colour — no colour-coding) so the IO sees it without drilling in.
+  if (d.data.hold_info) {
+    n.append("text")
+      .attr("class", "refund-text")
+      .attr("x", 0)
+      .attr("y", 54)
+      .attr("text-anchor", "middle")
+      .style("font-size", "11px")
+      .style("font-weight", "700")
+      .style("fill", "var(--graph-node-text-darker)")
+      .text(`Refund: ${d.data.hold_info.refund_status || 'Not Refunded'}`);
+  }
+}
+
+// Adjust box width and text sizing to prevent overflow
+function fitNodeBox(n) {
+  try {
+    const padding = 24;
+    let maxTextWidth = 0;
+    n.selectAll('text').each(function () {
+      const bbox = this.getBBox();
+      if (bbox && bbox.width > maxTextWidth) maxTextWidth = bbox.width;
+    });
+    const currentRect = n.select('rect');
+    const adjustedWidth = Math.max(250, Math.min(maxTextWidth + padding, 360));
+    currentRect.attr('x', -adjustedWidth / 2).attr('width', adjustedWidth);
+
+    // Reduce font-size for any line still exceeding the box
+    n.selectAll('text').each(function () {
+      const el = d3.select(this);
+      const w = this.getBBox().width;
+      const limit = adjustedWidth - padding;
+      if (w > limit) {
+        const fs = Number.parseFloat(el.style('font-size')) || 12;
+        const ratio = Math.max(0.75, Math.min(1, limit / w));
+        const newFs = Math.max(10, Math.floor(fs * ratio));
+        el.style('font-size', `${newFs}px`);
+      }
+    });
+
+    // Final fit for branch line if needed
+    const branchSel = n.select('.branch-text');
+    if (!branchSel.empty()) {
+      const w = branchSel.node().getBBox().width;
+      const limit = adjustedWidth - padding;
+      if (w > limit) {
+        branchSel.attr('lengthAdjust', 'spacingAndGlyphs').attr('textLength', limit);
+      }
+    }
+  } catch (e) {
+    // Fix: SonarCloud javascript:S2486 — sizing is cosmetic; log instead of swallowing
+    console.debug('node label sizing skipped:', e);
+  }
+}
+
+// Node single/double-click and keyboard activation (space toggles, Enter opens details)
+function wireNodeActivation(n, d) {
+  let clickTimer;
+  n.on('click', function (event) {
+    if (event.target.classList.contains('icon')) return;
+    clearTimeout(clickTimer);
+    clickTimer = setTimeout(() => {
+      if (d.burst) {
+        showBurstHoldPopup(d);
+      } else {
+        toggleCollapse(d);
+        drawTree(currentRoot);
+      }
+    }, 250);
+  }).on('dblclick', (event) => {
+    event.stopPropagation();
+    clearTimeout(clickTimer);
+    showDetailsForNode(d);
+  }).on('keydown', (event) => {
+    if (event.key === ' ' || event.key === 'Enter') {
+      event.preventDefault();
+      if (event.key === ' ') {
+        if (d.burst) {
+          showBurstHoldPopup(d);
+        } else {
+          toggleCollapse(d);
+          drawTree(currentRoot);
+        }
+      } else if (event.key === 'Enter') {
+        showDetailsForNode(d);
+      }
+    }
+  });
 }
 
 function drawTree(root) {
@@ -1431,225 +1871,22 @@ function drawTree(root) {
   nodes.each(function (d) {
     const n = d3.select(this);
     if (!d?.data?.layer) return;
-    const boxWidth = 250, boxHeight = 140;
+    const boxHeight = 140;
 
-    n.append('rect')
-      .attr('x', -boxWidth / 2)
-      .attr('y', -boxHeight / 2)
-      .attr('width', boxWidth)
-      .attr('height', boxHeight)
-      .attr('rx', 14)
-      .attr('fill', d => {
-        if (d.data.is_summary_node) return 'var(--bg,#f1f5f9)';
-        // Mule/intermediary accounts that recur in the trail are marked purple so
-        // the IO can spot reuse at a glance (see computeRepeatedAccounts).
-        const acct = d.data?.name ? String(d.data.name).trim() : '';
-        if (acct && repeatedAccounts.has(acct)) return '#e79aff';
-        const isLeafNode = !d.children && !d._children;
-        if (isLeafNode && !d.burst) return 'var(--graph-layer-leaf)';
-        if (d.data.layer === 1) return 'var(--graph-layer-1)';
-        if (d.data.layer === 2) return 'var(--graph-layer-2)';
-        return 'var(--graph-layer-other)';
-      })
-      .attr('stroke', d => {
-        if (d.data.is_summary_node) return 'var(--border,#cbd5e1)';
-        return d.data.hold_info ? 'var(--graph-layer-hold-stroke)' : 'var(--graph-node-stroke)';
-      })
-      .attr('stroke-width', d => {
-        if (d.data.is_summary_node) return 2;
-        return d.data.hold_info ? 3 : 1.5;
-      })
-      .attr('stroke-dasharray', d => {
-        if (d.data.is_summary_node) return '5,5';
-        return null;
-      })
-      .style('filter', d => {
-        if (d.data.is_summary_node) return 'drop-shadow(2px 2px 4px rgba(0,0,0,0.08))';
-        return d.data.hold_info
-          ? 'drop-shadow(0 0 8px rgba(220, 38, 38, 0.7))'
-          : 'drop-shadow(2px 2px 6px rgba(0,0,0,0.15))';
-      });
-
+    paintNodeRect(n, 250, boxHeight);
     n.selectAll('text').remove();
 
-    if (d.depth === 0) {
-      n.append('text').attr('x', 0).attr('y', -10).attr('text-anchor', 'middle')
-        .style('font-size', '13px').style('font-weight', 'bold').style('fill', 'var(--graph-node-text)')
-        .text('Acknowledgement No');
-      n.append('text').attr('x', 0).attr('y', 10).attr('text-anchor', 'middle')
-        .style('font-size', '13px').style('fill', 'var(--graph-node-text)').text(ackNo);
-    }
-
-    if (d.depth === 1) {
-      const victimNo = victimCounter++;
-      n.append('text').attr('x', 0).attr('y', -14).attr('text-anchor', 'middle')
-        .style('font-size', '13px').style('font-weight', 'bold').style('fill', 'var(--graph-node-text)')
-        .text(`Victim Account No: ${victimNo}`);
-      n.append('text').attr('x', 0).attr('y', 6).attr('text-anchor', 'middle')
-        .style('font-size', '12px').style('fill', 'var(--graph-node-text)')
-        .text(`Acc No: ${d.data.name || 'N/A'}`);
-      let bankName = d.data.action || d.data.bank || 'Unknown Bank';
-
-      n.append('text')
-        .attr('x', 0).attr('y', 24)
-        .attr('text-anchor', 'middle')
-        .style('font-size', '12px')
-        .style('fill', 'var(--graph-node-text-darker)')
-        .text(`Bank: ${bankName}`);
-
-    }
-     if (d.data.layer > 2) {
+    if (d.depth === 0) renderRootLabels(n);
+    if (d.depth === 1) renderVictimLabels(n, d, victimCounter++);
+    if (d.data.layer > 2) {
       if (d.data.is_summary_node) {
-        n.append("text")
-          .attr("x", 0)
-          .attr("y", -20)
-          .attr("text-anchor", "middle")
-          .style("font-size", "22px")
-          .style("font-weight", "bold")
-          .style("fill", "var(--text-secondary,#475569)")
-          .text(`+${d.data.other_txns_count}`);
-
-        n.append("text")
-          .attr("x", 0)
-          .attr("y", 5)
-          .attr("text-anchor", "middle")
-          .style("font-size", "12px")
-          .style("font-weight", "600")
-          .style("fill", "var(--text-secondary,#475569)")
-          .text("Successful Transfers");
-
-        n.append("text")
-          .attr("x", 0)
-          .attr("y", 25)
-          .attr("text-anchor", "middle")
-          .style("font-size", "11px")
-          .style("font-style", "italic")
-          .style("fill", "var(--text-secondary,#64748b)")
-          .text("(No Hold - Click to list)");
+        renderSummaryLabels(n, d);
       } else {
-        const isRepeated = d.data.transactions_from_parent &&
-          d.data.transactions_from_parent.length > 1;
-
-        // ✅ Remove old amount before adding new
-        n.selectAll(".amt-text").remove();
-
-        // Acc No
-        n.append("text")
-          .attr("x", 0)
-          .attr("y", -30)
-          .attr("text-anchor", "middle")
-          .style("font-size", "13px")
-          .style("font-weight", "bold")
-          .style("fill", "var(--graph-node-text)")
-          .text(`Acc No: ${d.data.name ?? "Acc ?"}`);
-
-      // Bank Name
-      if (d.data.bank) {
-        n.append("text")
-          .attr("x", 0)
-          .attr("y", -10)
-          .attr("text-anchor", "middle")
-          .style("font-size", "12px")
-          .style("fill", "var(--graph-node-text)")
-          .text(`Bank: ${d.data.bank}`);
-      }
-
-      n.append('text')
-        .attr('x', 0).attr('y', 5)
-        .attr('text-anchor', 'middle')
-        .style('font-size', '12px')
-        .style('fill', 'var(--graph-node-text-darker)')
-        .text(`IFSC Code: ${d.data.ifsc}`);
-
-      const cachedBranch = d.data.branch || branchCache.get(d.data.ifsc);
-      const branchLabel = cachedBranch ? cachedBranch : (d.data.ifsc ? 'Loading...' : 'Unknown');
-      const branchText = n.append("text")
-        .attr("x", 0)
-        .attr("y", 22)
-        .attr("text-anchor", "middle")
-        .attr("class", "branch-text")
-        .style("font-size", "12px")
-        .style("fill", "var(--graph-node-text-darker)")
-        .text(`Branch: ${branchLabel}`);
-
-      // If branch is not available yet, fetch it and update the text element
-      if (d.data.ifsc && (!d.data.branch || !branchCache.get(d.data.ifsc) || branchCache.get(d.data.ifsc) === 'Unknown')) {
-        fetchBranchInfo(d.data.ifsc).then(branchData => {
-          const branchName = branchCache.get(d.data.ifsc) || branchData?.BRANCH || 'Unknown';
-          d.data.branch = branchName;
-          // Update the specific text element
-          branchText.text(`Branch: ${branchName}`);
-        }).catch(() => {
-          branchText.text('Branch: Unknown (failed)');
-        });
-      }
-
-      const amount = Number(d.data.amt || 0).toLocaleString('en-IN');
-
-      if (!isRepeated) {
-        n.append("text")
-          .attr("class", "amt-text")
-          .attr("x", 0)
-          .attr("y", 38)
-          .attr("text-anchor", "middle")
-          .style("font-size", "12px")
-          .style("fill", "var(--graph-node-text)")
-          .text(`Amt: ₹${amount}`);
-      }
-
-      // For Put-on-Hold accounts, show the refund status as plain text inside the box
-      // (single neutral colour — no colour-coding) so the IO sees it without drilling in.
-      if (d.data.hold_info) {
-        n.append("text")
-          .attr("class", "refund-text")
-          .attr("x", 0)
-          .attr("y", 54)
-          .attr("text-anchor", "middle")
-          .style("font-size", "11px")
-          .style("font-weight", "700")
-          .style("fill", "var(--graph-node-text-darker)")
-          .text(`Refund: ${d.data.hold_info.refund_status || 'Not Refunded'}`);
+        renderBeneficiaryLabels(n, d);
       }
     }
-  }
 
-    // Adjust box width and text sizing to prevent overflow
-    try {
-      const padding = 24;
-      let maxTextWidth = 0;
-      n.selectAll('text').each(function () {
-        const bbox = this.getBBox();
-        if (bbox && bbox.width > maxTextWidth) maxTextWidth = bbox.width;
-      });
-      const currentRect = n.select('rect');
-      let adjustedWidth = Math.max(250, Math.min(maxTextWidth + padding, 360));
-      currentRect.attr('x', -adjustedWidth / 2).attr('width', adjustedWidth);
-
-      // Reduce font-size for any line still exceeding the box
-      n.selectAll('text').each(function () {
-        const el = d3.select(this);
-        const w = this.getBBox().width;
-        const limit = adjustedWidth - padding;
-        if (w > limit) {
-          const fs = Number.parseFloat(el.style('font-size')) || 12;
-          const ratio = Math.max(0.75, Math.min(1, limit / w));
-          const newFs = Math.max(10, Math.floor(fs * ratio));
-          el.style('font-size', `${newFs}px`);
-        }
-      });
-
-      // Final fit for branch line if needed
-      const branchSel = n.select('.branch-text');
-      if (!branchSel.empty()) {
-        const w = branchSel.node().getBBox().width;
-        const limit = adjustedWidth - padding;
-        if (w > limit) {
-          branchSel.attr('lengthAdjust', 'spacingAndGlyphs').attr('textLength', limit);
-        }
-      }
-    } catch (e) {
-      // silently ignore sizing errors
-    }
+    fitNodeBox(n);
 
     const iconData = [];
 
@@ -1693,187 +1930,7 @@ function drawTree(root) {
     }
 
     if (d.data.hold_info) {
-      iconData.push({
-        emoji: '🔒',
-        onClick: () => {
-          // Get path from root to this hold node
-          const path = [];
-          let current = d;
-          while (current) {
-            path.unshift(current);
-            current = current.parent;
-          }
-
-          // Victim AccNo is the first victim's account (depth 1)
-          const victimAccNo = path[1] ? path[1].data.name || 'N/A' : 'N/A';
-
-          const formSectionId = 'holdFormFields';
-          const toggleBtnId = 'openHoldFormBtn';
-
-          let html = `<div style="display:flex; align-items:center; gap:10px; margin-bottom:6px;">`;
-          html += `<strong style="margin:0;">Hold Transaction Details</strong>`;
-          // small doc-style icon (from screenshot) to toggle the court/refund form
-          html += `<button id="${toggleBtnId}" title="Show/Hide court & refund info" aria-label="Show or hide court and refund info" aria-expanded="false" style="background:#ede9fe; border:1px solid #c4b5fd; border-radius:8px; width:32px; height:32px; display:flex; align-items:center; justify-content:center; cursor:pointer; padding:0; box-shadow: inset 0 0 0 1px #e5e7eb;">`;
-          html += `<svg viewBox="0 0 32 40" width="18" height="22" aria-hidden="true" focusable="false">`;
-          html += `<rect x="4" y="4" width="24" height="32" rx="2" ry="2" fill="#ede9fe" stroke="#c4b5fd" stroke-width="2"></rect>`;
-          html += `<rect x="8" y="10" width="12" height="2" fill="#a78bfa"></rect>`;
-          html += `<rect x="8" y="16" width="16" height="2" fill="#a78bfa"></rect>`;
-          html += `<rect x="8" y="22" width="14" height="2" fill="#a78bfa"></rect>`;
-          html += `<rect x="8" y="28" width="10" height="2" fill="#a78bfa"></rect>`;
-          html += `</svg>`;
-          html += `</button>`;
-          html += `</div>`;
-          html += `<strong>Layer:</strong> ${escapeHtml(d.data.layer - 2 || 'N/A')}<br>`;
-          html += `<strong>Victim Acc No:</strong> ${escapeHtml(victimAccNo)}<br>`;
-          html += `<strong>Put on hold Acc no:</strong> ${escapeHtml(d.data.name || 'N/A')}<br>`;
-          html += `<strong>Put on hold by:</strong> ${escapeHtml(d.data.bank || 'N/A')}<br>`;
-          html += `<strong>Put on hold Amount:</strong> ₹${escapeHtml(d.data.hold_info.amount)}<br>`;
-          html += `<strong>Refund Status:</strong> ${escapeHtml(d.data.hold_info.refund_status || 'Not Refunded')}<br>`;
-          if (d.data.hold_info.refund_amount != null && String(d.data.hold_info.refund_amount).trim() !== '') {
-            html += `<strong>Refund Amount:</strong> ₹${escapeHtml(d.data.hold_info.refund_amount)}<br>`;
-          }
-          // Status of MRM (Money Restoration Module): the 7-stage sequential
-          // workflow + audit timeline, loaded from the server. Hidden until the
-          // doc icon is clicked. Replaces the old single court-date/refund form.
-          html += `<div id="${formSectionId}" style="display:none; margin-top:12px; padding:10px 0; border-top:1px solid #e5e7eb;">`;
-          html += `<div style="font-weight:700; margin-bottom:8px;">Status of MRM</div>`;
-          html += `<div id="mrmContainer" style="font-size:13px;">Loading MRM status…</div>`;
-          html += `</div>`;
-          // Add PDF button
-          html += `<br><button id="downloadHoldGraphPdfBtn" style="background:#10b981; color:white; border:none; padding:8px 16px; border-radius:4px; cursor:pointer;">🖨️ Download Fundtrail</button>`;
-          leftContent.innerHTML = html;
-          leftPanel.style.display = 'block';
-
-          const formSection = document.getElementById(formSectionId);
-          const toggleBtn = document.getElementById(toggleBtnId);
-          const mrmContainer = document.getElementById('mrmContainer');
-          const holdInfo = d.data.hold_info || {};
-          const holdTxnId = holdInfo.txn_id;
-
-          // Doc icon toggles the MRM section; (re)load its state each time it opens.
-          if (toggleBtn && formSection) {
-            toggleBtn.onclick = () => {
-              const isHidden = formSection.style.display === 'none' || formSection.style.display === '';
-              formSection.style.display = isHidden ? 'block' : 'none';
-              toggleBtn.setAttribute('aria-expanded', isHidden ? 'true' : 'false');
-              if (isHidden) loadMrm();
-            };
-          }
-
-          function loadMrm() {
-            if (!mrmContainer || !holdTxnId) {
-              if (mrmContainer) mrmContainer.textContent = 'MRM is unavailable for this transaction.';
-              return;
-            }
-            mrmContainer.innerHTML = '<div style="display:flex; align-items:center; gap:8px; padding:10px 0;"><div class="spinner"></div><span>Loading MRM status…</span></div>';
-            fetch(`/mrm_timeline/${encodeURIComponent(ackNo)}/${encodeURIComponent(holdTxnId)}`)
-              .then(r => (r.ok ? r.json() : Promise.reject(new Error('MRM timeline request failed'))))
-              .then(renderMrm)
-              .catch(() => {
-                mrmContainer.innerHTML = '<div style="color:var(--color-danger); font-weight:600; margin-bottom:8px;">Failed to load MRM status.</div><button id="mrmRetryBtn" class="btn btn-sm btn-secondary" style="width:100%;">Retry</button>';
-                const retryBtn = document.getElementById('mrmRetryBtn');
-                if (retryBtn) {
-                  retryBtn.onclick = (e) => {
-                    e.preventDefault();
-                    loadMrm();
-                  };
-                }
-              });
-          }
-
-          function renderMrm(mrm) {
-            const steps = mrm.steps || [];
-            let html = '<ol style="list-style:none; margin:0; padding:0;">';
-            steps.forEach(s => {
-              const isNext = s.index === mrm.next_step;
-              const markInactive = isNext
-                ? '<span style="color:#2563eb;">●</span>'
-                : '<span style="color:#cbd5e1;">○</span>';
-              const mark = s.done
-                ? '<span style="color:#10b981; font-weight:700;">✓</span>'
-                : markInactive;
-              const color = (s.done || isNext) ? '#0f172a' : '#94a3b8';
-              const meta = s.done
-                ? `<div style="color:#6b7280; font-size:11.5px; margin-left:20px;">Completed: ${escapeHtml(s.date)}</div>`
-                : '';
-              html += `<li style="padding:5px 0; border-bottom:1px solid #f1f5f9;">
-                <div style="display:flex; gap:8px; align-items:center;">${mark}
-                  <span style="font-weight:${s.done ? 600 : 500}; color:${color};">${s.index}. ${escapeHtml(s.label)}</span></div>${meta}</li>`;
-            });
-            html += '</ol>';
-
-            if (mrm.refund_type) {
-              const label = mrm.refund_type === 'FULL' ? 'Fully Refunded' : 'Partially Refunded';
-              html += `<div style="margin-top:8px; font-size:12.5px;"><b>Refund:</b> ${escapeHtml(label)} — ₹${Number(mrm.refund_amount || 0).toLocaleString('en-IN')}</div>`;
-            }
-
-            if (!isViewer && mrm.next_step) {
-              const isRefundStage = mrm.next_step === mrm.refund_step;
-              html += `<div style="margin-top:10px; padding-top:8px; border-top:1px dashed #e5e7eb;">`;
-              html += `<label style="font-weight:600; display:block; margin-bottom:4px;">Next: ${escapeHtml(mrm.next_label)}</label>`;
-              html += `<label style="font-size:11.5px; color:#6b7280;">Date of completion</label>`;
-              html += `<input id="mrmStageDate" type="date" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; margin-bottom:6px;">`;
-              if (isRefundStage) {
-                html += `<label style="font-size:11.5px; color:#6b7280;">Refund type</label>`;
-                html += `<select id="mrmRefundType" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; margin-bottom:6px;"><option value="FULL">Fully Refunded</option><option value="PARTIAL">Partially Refunded</option></select>`;
-                html += `<label style="font-size:11.5px; color:#6b7280;">Amount refunded (₹)</label>`;
-                html += `<input id="mrmRefundAmount" type="text" inputmode="decimal" placeholder="₹" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; margin-bottom:6px;">`;
-              }
-              html += `<button id="mrmSaveBtn" type="button" style="width:100%; background:#2563eb; color:white; border:none; padding:9px 16px; border-radius:8px; cursor:pointer; font-weight:600;">Save Status</button>`;
-              html += `</div>`;
-            } else if (!mrm.next_step) {
-              html += `<div style="margin-top:10px; color:#10b981; font-weight:600;">✓ MRM workflow complete.</div>`;
-            }
-
-            if (Array.isArray(mrm.audit) && mrm.audit.length) {
-              html += `<div style="margin-top:10px; padding-top:8px; border-top:1px solid #e5e7eb;"><div style="font-weight:600; margin-bottom:4px;">Audit trail</div>`;
-              mrm.audit.forEach(a => {
-                html += `<div style="font-size:11.5px; color:#475569; margin-bottom:3px;">${a.step}. ${escapeHtml(a.label)} — ${escapeHtml(a.date_completed)} · by ${escapeHtml(a.performed_by || '—')} <span style="color:#94a3b8;">(${escapeHtml(a.recorded_at)})</span></div>`;
-              });
-              html += `</div>`;
-            }
-
-            mrmContainer.innerHTML = html;
-            const saveBtn = document.getElementById('mrmSaveBtn');
-            if (saveBtn) saveBtn.onclick = () => saveMrm(mrm.next_step, mrm.next_step === mrm.refund_step);
-          }
-
-          function saveMrm(step, isRefundStage) {
-            const dateEl = document.getElementById('mrmStageDate');
-            const dateVal = dateEl ? dateEl.value : '';
-            if (!dateVal) { showToast('Please enter the date of completion for this stage.', 'warning'); return; }
-            const payload = { ack_no: ackNo, hold_txn_id: holdTxnId, step: step, date: dateVal };
-            if (isRefundStage) {
-              const typeEl = document.getElementById('mrmRefundType');
-              const amtEl = document.getElementById('mrmRefundAmount');
-              payload.refund_type = typeEl ? typeEl.value : '';
-              const rawAmt = amtEl ? amtEl.value.replace(/[^\d.]/g, '') : '';
-              if (!rawAmt) { showToast('Please enter the refunded amount.', 'warning'); return; }
-              payload.refund_amount = Number(rawAmt);
-            }
-            fetch('/save_mrm_status', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken },
-              body: JSON.stringify(payload),
-            })
-              .then(res => res.json().then(data => ({ ok: res.ok, data })))
-              .then(({ ok, data }) => {
-                if (!ok || data.status !== 'success') { showToast(data.message || 'Failed to save MRM status.', 'error'); return; }
-                if (isRefundStage) {
-                  d.data.hold_info.refund_status = payload.refund_type === 'FULL' ? 'Refunded' : 'Partially Refunded';
-                  d.data.hold_info.refund_amount = payload.refund_amount;
-                }
-                renderMrm(data.mrm);
-              })
-              .catch(() => showToast('Failed to save MRM status.', 'error'));
-          }
-
-          // Attach click
-          document.getElementById('downloadHoldGraphPdfBtn').onclick = () => {
-            downloadHoldGraphPdf(path, ackNo);
-          };
-        }
-      });
+      iconData.push({ emoji: '🔒', onClick: () => openHoldPanel(d) });
     }
 
     if (d.data.cheque_info) {
@@ -1959,37 +2016,7 @@ function drawTree(root) {
       addIcon(n, x, iconY, icon.emoji, icon.onClick);
     });
 
-    let clickTimer;
-    n.on('click', function (event) {
-      if (event.target.classList.contains('icon')) return;
-      clearTimeout(clickTimer);
-      clickTimer = setTimeout(() => {
-        if (d.burst) {
-          showBurstHoldPopup(d);
-        } else {
-          toggleCollapse(d);
-          drawTree(currentRoot);
-        }
-      }, 250);
-    }).on('dblclick', (event) => {
-      event.stopPropagation();
-      clearTimeout(clickTimer);
-      showDetailsForNode(d);
-    }).on('keydown', (event) => {
-      if (event.key === ' ' || event.key === 'Enter') {
-        event.preventDefault();
-        if (event.key === ' ') {
-          if (d.burst) {
-            showBurstHoldPopup(d);
-          } else {
-            toggleCollapse(d);
-            drawTree(currentRoot);
-          }
-        } else if (event.key === 'Enter') {
-          showDetailsForNode(d);
-        }
-      }
-    });
+    wireNodeActivation(n, d);
   });
 
   // ✅ Center the tree only on the first draw

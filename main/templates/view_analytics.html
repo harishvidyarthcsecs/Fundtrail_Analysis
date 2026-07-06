@@ -37,7 +37,10 @@
     ('warning', '🎫', cheque_count, 'Cheque Withdrawals', false, '')
   ] %}
   {% for color, icon, value, label, is_cur, kpi_key in kpis %}
-  <div class="stat-card{% if kpi_key %} stat-card-click{% endif %}"{% if kpi_key %} data-kpi="{{ kpi_key }}" role="button" tabindex="0" aria-label="{{ label }} — click for details"{% endif %}>
+  {# Fix: SonarCloud Web:S6819 + MouseEventWithoutKeyboardEquivalentCheck — clickable
+     KPI cards are native <button>s (built-in keyboard activation); static cards stay divs. #}
+  {% set tag = 'button' if kpi_key else 'div' %}
+  <{{ tag }}{% if kpi_key %} type="button" data-kpi="{{ kpi_key }}" aria-label="{{ label }} — click for details"{% endif %} class="stat-card{% if kpi_key %} stat-card-click{% endif %}">
     <span class="stat-icon {{ color }}" aria-hidden="true">{{ icon }}</span>
     <div>
       {% if is_cur %}
@@ -47,7 +50,7 @@
       {% endif %}
       <div class="stat-label">{{ label }}{% if kpi_key %} <span aria-hidden="true" style="opacity:.45">›</span>{% endif %}</div>
     </div>
-  </div>
+  </{{ tag }}>
   {% endfor %}
   {# Fix: Issue 7a — Repeated Accounts stat box; scrolls to the section below #}
   <a class="stat-card stat-card-click" href="#repeated-accounts" style="text-decoration:none;color:inherit">
@@ -397,7 +400,7 @@
   </div>
 </details>
 
-<script src="{{ url_for('static', filename='js/filter-bar.js') }}?v=1.0"></script>
+<script src="{{ url_for('static', filename='js/filter-bar.js') }}?v=1.1"></script>
 <script nonce="{{ csp_nonce }}">
   // Fix: Issue 4d — reusable filter bar on the analytics repeated-accounts table
   if (typeof initFilterBar === 'function') {

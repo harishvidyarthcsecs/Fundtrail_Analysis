@@ -22,7 +22,7 @@ function initFilterBar(tableId, config) {
   if (!table) return null;
   const cfg = config || {};
   const thead = table.tHead;
-  const tbody = table.tBodies && table.tBodies[0];
+  const tbody = table.tBodies?.[0];
   if (!thead || !tbody || !thead.rows.length) return null;
 
   const headerRow = thead.rows[thead.rows.length - 1];
@@ -42,7 +42,7 @@ function initFilterBar(tableId, config) {
     return (tr.cells[idx].textContent || '').trim();
   };
   const cellNum = (tr, key) => {
-    const raw = cellText(tr, key).replace(/[^0-9.\-]/g, '');
+    const raw = cellText(tr, key).replace(/[^0-9.-]/g, '');
     if (!raw) return null;
     const n = Number.parseFloat(raw);
     return Number.isNaN(n) ? null : n;
@@ -144,7 +144,7 @@ function initFilterBar(tableId, config) {
 
   // ── Custom numeric range (e.g. case count) ────────────────────────────
   let rngMinEl = null, rngMaxEl = null;
-  if (cfg.customRange && cfg.customRange.key && keyIndex[cfg.customRange.key] != null) {
+  if (cfg.customRange?.key && keyIndex[cfg.customRange.key] != null) {
     rngMinEl = document.createElement('input');
     rngMinEl.type = 'number';
     rngMinEl.placeholder = 'Min';
@@ -234,27 +234,30 @@ function initFilterBar(tableId, config) {
   }
 
   // ── Filter predicate (AND across all active controls) ─────────────────
+  // Fix: SonarCloud javascript:S3776 — one small predicate per control keeps the
+  // combined check readable; semantics are identical to the old single function.
+  const inRange = (n, min, max) => {
+    if (n == null) return false;
+    if (min != null && n < min) return false;
+    return !(max != null && n > max);
+  };
+  function matchesSearch(tr) {
+    if (!state.term || !Array.isArray(cfg.search) || !cfg.search.length) return true;
+    return cfg.search.some(k => cellText(tr, k).toLowerCase().includes(state.term));
+  }
+  function matchesSelects(tr) {
+    return Object.entries(state.selects).every(([key, val]) => !val || cellText(tr, key) === val);
+  }
+  function matchesAmount(tr) {
+    if (state.amtMin == null && state.amtMax == null) return true;
+    return inRange(cellNum(tr, amountKey), state.amtMin, state.amtMax);
+  }
+  function matchesCustomRange(tr) {
+    if (!cfg.customRange || (state.rngMin == null && state.rngMax == null)) return true;
+    return inRange(cellNum(tr, cfg.customRange.key), state.rngMin, state.rngMax);
+  }
   function rowVisible(tr) {
-    if (state.term && Array.isArray(cfg.search) && cfg.search.length) {
-      const hit = cfg.search.some(k => cellText(tr, k).toLowerCase().includes(state.term));
-      if (!hit) return false;
-    }
-    for (const [key, val] of Object.entries(state.selects)) {
-      if (val && cellText(tr, key) !== val) return false;
-    }
-    if (state.amtMin != null || state.amtMax != null) {
-      const n = cellNum(tr, amountKey);
-      if (n == null) return false;
-      if (state.amtMin != null && n < state.amtMin) return false;
-      if (state.amtMax != null && n > state.amtMax) return false;
-    }
-    if (cfg.customRange && (state.rngMin != null || state.rngMax != null)) {
-      const n = cellNum(tr, cfg.customRange.key);
-      if (n == null) return false;
-      if (state.rngMin != null && n < state.rngMin) return false;
-      if (state.rngMax != null && n > state.rngMax) return false;
-    }
-    return true;
+    return matchesSearch(tr) && matchesSelects(tr) && matchesAmount(tr) && matchesCustomRange(tr);
   }
 
   function apply() {

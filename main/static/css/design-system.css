@@ -296,6 +296,9 @@ body.nav-collapsed #navCollapse svg { transform: scaleX(-1); }
    wrap/scale instead of overflowing the card edge. */
 .stat-card > div { min-width: 0; }
 /* Clickable KPI cards (drill-down): pointer + hover lift so users know to click. */
+/* Clickable cards are native <button>s for keyboard a11y — neutralise UA button styling
+   so they render identically to the div cards. */
+button.stat-card { font: inherit; color: inherit; text-align: left; width: 100%; }
 .stat-card-click { cursor: pointer; }
 .stat-card-click:hover { border-color: var(--color-primary); box-shadow: var(--shadow-md); transform: translateY(-1px); }
 .stat-card-click:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
@@ -315,9 +318,9 @@ body.nav-collapsed #navCollapse svg { transform: scaleX(-1); }
   text-align: left; padding: var(--space-3) var(--space-4);
   border-bottom: 1px solid var(--color-border); white-space: nowrap;
 }
-/* Numeric/mono headers must line up with their right-aligned .num data cells —
+/* Numeric/mono headers must line up with their center-aligned .num data cells —
    this beats the default left-align above by being more specific. */
-.ds-table thead th.num  { text-align: right; }
+.ds-table thead th.num  { text-align: center; }
 .ds-table thead th.mono { font-family: var(--font-mono); }
 .ds-table tbody td {
   padding: var(--space-3) var(--space-4); min-height: 52px;
@@ -333,7 +336,7 @@ th.sortable { cursor: pointer; user-select: none; }
 th.sortable::after { content: ' ↕'; color: var(--color-text-muted); }
 th.sortable.sort-asc::after  { content: ' ↑'; color: var(--color-primary); }
 th.sortable.sort-desc::after { content: ' ↓'; color: var(--color-primary); }
-.num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; text-align: right; }
+.num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; text-align: center; }
 
 .empty-state {
   text-align: center; padding: var(--space-12) var(--space-6);
