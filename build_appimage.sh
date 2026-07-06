@@ -62,7 +62,7 @@ fi
 
 echo "[4/4] Building AppImage..."
 # Pass VERSION so the AppImage name gets generated as FundTrail-1.0-x86_64.AppImage
-VERSION="1.0" ARCH=x86_64 ./$APPIMAGETOOL "$APPDIR" "dist/FundTrail-Linux-x86_64.AppImage"
+VERSION="1.0" ARCH=x86_64 ./$APPIMAGETOOL --appimage-extract-and-run "$APPDIR" "dist/FundTrail-Linux-x86_64.AppImage"
 
 echo "============================================================"
 echo "  Done: dist/FundTrail-Linux-x86_64.AppImage"
