@@ -66,6 +66,13 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 ; so the whole dist\FundTrail\ folder ships. The launcher exe lands at
 ; {app}\FundTrail.exe (folder root), so the shortcuts below still point there.
 Source: "dist\FundTrail\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+; Fix: exe "Not Responding" on machines without the WebView2 Evergreen runtime —
+; bundle Microsoft's bootstrapper (downloaded by build_exe.bat) and install it when
+; the runtime is missing. Guarded with ISPP so the script still compiles when the
+; bootstrapper was not downloaded (the runtime install is then simply skipped).
+#if FileExists("installer_assets\MicrosoftEdgeWebView2Setup.exe")
+Source: "installer_assets\MicrosoftEdgeWebView2Setup.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall; Check: not IsWebView2Installed
+#endif
 
 [Icons]
 ; Start Menu entry.
@@ -75,7 +82,27 @@ Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
+#if FileExists("installer_assets\MicrosoftEdgeWebView2Setup.exe")
+Filename: "{tmp}\MicrosoftEdgeWebView2Setup.exe"; Parameters: "/silent /install"; StatusMsg: "Installing Microsoft Edge WebView2 Runtime (required for the FundTrail window)…"; Check: not IsWebView2Installed
+#endif
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
 
 ; NOTE: there is deliberately NO [UninstallDelete] entry for the data folder.
 ; Removing %LOCALAPPDATA%\FundTrail here would destroy the user's case database.
+
+[Code]
+// Fix: exe "Not Responding" — without the WebView2 Evergreen runtime pywebview
+// falls back to the legacy MSHTML engine, which renders FundTrail as a blank /
+// frozen-looking window. Detect the runtime exactly as Microsoft documents:
+// the 'pv' value under the EdgeUpdate client key (machine or per-user install).
+function IsWebView2Installed: Boolean;
+var
+  Version: String;
+begin
+  Result :=
+    RegQueryStringValue(HKLM, 'SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', Version) or
+    RegQueryStringValue(HKLM, 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', Version) or
+    RegQueryStringValue(HKCU, 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', Version);
+  if Result then
+    Result := (Version <> '') and (Version <> '0.0.0.0');
+end;

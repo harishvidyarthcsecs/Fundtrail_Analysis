@@ -27,6 +27,8 @@ if sys.stderr is None:
 
 _PORT = int(os.environ.get("PORT", "5050"))
 _URL = f"http://127.0.0.1:{_PORT}"
+# Fix: SonarCloud python:S1192 — single constant for the tkinter dialog font family
+_UI_FONT = "Segoe UI"
 
 
 def _default_data_dir():
@@ -132,17 +134,10 @@ def _report_crash(context, exc):
     )
 
 
-try:
-    import app as _app  # noqa: E402  builds the Flask app + seeds the DB at import time
-except Exception as _exc:  # noqa: BLE001 — anything fatal here must be explained, not silent
-    _report_crash("FundTrail failed to start (error while loading the application)", _exc)
-    sys.exit(1)
-
-# Background threads (Flask/waitress server, startup backfill) died silently before;
-# surface their real reason too.
-threading.excepthook = lambda args: _report_crash(
-    f"Background task '{args.thread.name if args.thread else '?'}' failed", args.exc_value
-)
+# Fix: exe "Not Responding" — the Flask app (pandas, SQLAlchemy, the IFSC store…) is
+# imported ONLY inside the dedicated SERVER PROCESS (_serve_process below). The window
+# process never loads it, so heavy request work (Excel parsing, PDF generation) cannot
+# hold this process's GIL and starve the WebView2 message pump.
 
 
 def _parse_credentials(body):
@@ -188,12 +183,12 @@ def _show_initial_credentials():
         frame = tk.Frame(root, padx=18, pady=14)
         frame.pack(fill="both", expand=True)
 
-        tk.Label(frame, text="First-run login credentials", font=("Segoe UI", 12, "bold")).grid(
+        tk.Label(frame, text="First-run login credentials", font=(_UI_FONT, 12, "bold")).grid(
             row=0, column=0, columnspan=3, sticky="w", pady=(0, 8)
         )
 
         def _readonly_row(r, label, value):
-            tk.Label(frame, text=label, font=("Segoe UI", 10)).grid(row=r, column=0, sticky="w", pady=3)
+            tk.Label(frame, text=label, font=(_UI_FONT, 10)).grid(row=r, column=0, sticky="w", pady=3)
             var = tk.StringVar(value=value)
             ent = tk.Entry(frame, textvariable=var, width=34, font=("Consolas", 10),
                            state="readonly", readonlybackground="white",
@@ -205,7 +200,7 @@ def _show_initial_credentials():
             _readonly_row(1, "Username", username)
             _readonly_row(2, "Password", password)
 
-            feedback = tk.Label(frame, text="", fg="#047857", font=("Segoe UI", 9))
+            feedback = tk.Label(frame, text="", fg="#047857", font=(_UI_FONT, 9))
             feedback.grid(row=3, column=1, sticky="w", padx=(8, 0))
 
             def _copy_password():
@@ -235,7 +230,7 @@ def _show_initial_credentials():
             row=4, column=0, columnspan=2, sticky="w", pady=(10, 0)
         )
         tk.Label(frame, text="Change your password immediately after first login.",
-                 font=("Segoe UI", 10, "bold"), fg="#b91c1c").grid(
+                 font=(_UI_FONT, 10, "bold"), fg="#b91c1c").grid(
             row=5, column=0, columnspan=3, sticky="w", pady=(10, 0)
         )
         tk.Button(frame, text="OK", width=12, command=root.destroy).grid(
@@ -251,7 +246,19 @@ def _show_initial_credentials():
     _msgbox(body, "FundTrail — first-login credentials (change them on first login)")
 
 
-def _run_server():
+def _serve_process():
+    """Entry point of the SERVER process. multiprocessing 'spawn' re-runs this module's
+    top-level env setup in the child, so the data dir / SECRET_KEY / PORT are already
+    in place; only the app import + WSGI serving happen here."""
+    # Background threads (startup backfill) died silently before; surface their reason.
+    threading.excepthook = lambda args: _report_crash(
+        f"Background task '{args.thread.name if args.thread else '?'}' failed", args.exc_value
+    )
+    try:
+        import app as _app  # noqa: PLC0415  builds the Flask app + seeds the DB at import time
+    except Exception as _exc:  # noqa: BLE001 — anything fatal here must be explained, not silent
+        _report_crash("FundTrail failed to start (error while loading the application)", _exc)
+        sys.exit(1)
     try:
         try:
             # Production WSGI server: bounded thread pool + fast static serving.
@@ -272,6 +279,57 @@ def _run_server():
         _msgbox(f"FundTrail could not start on port {_PORT}.\nIt may already be running.\n\n{exc}",
                 "FundTrail — startup error")
         os._exit(1)
+
+
+def _stop_server(proc):
+    """Terminate the server process when the UI closes (also wired via atexit)."""
+    try:
+        if proc.is_alive():
+            proc.terminate()
+            proc.join(timeout=5)
+    except Exception:
+        pass
+
+
+def _browser_mode_requested():
+    """The user's 'alternate to the native window': FUNDTRAIL_BROWSER_MODE=1,
+    a --browser flag, or a BROWSER_MODE.txt marker in the data folder."""
+    if os.environ.get("FUNDTRAIL_BROWSER_MODE") == "1" or "--browser" in sys.argv:
+        return True
+    return os.path.exists(os.path.join(_DATA_DIR, "BROWSER_MODE.txt"))
+
+
+def _run_browser_mode(server_proc):
+    """Open FundTrail in the default browser and keep a tiny status window so the
+    officer can stop the server. Used when browser mode is requested, or as the
+    fallback when the native window cannot start."""
+    try:
+        webbrowser.open(_URL)
+    except Exception:
+        pass
+    try:
+        import tkinter as tk
+
+        root = tk.Tk()
+        root.title("FundTrail — running")
+        root.resizable(False, False)
+        frame = tk.Frame(root, padx=20, pady=16)
+        frame.pack(fill="both", expand=True)
+        tk.Label(frame, text="FundTrail is running", font=(_UI_FONT, 12, "bold")).pack(anchor="w")
+        tk.Label(frame, text=f"Open {_URL} in your browser.", font=(_UI_FONT, 10)).pack(anchor="w", pady=(4, 10))
+        tk.Button(frame, text="Open in browser", command=lambda: webbrowser.open(_URL)).pack(fill="x")
+        tk.Button(frame, text="Stop FundTrail", command=root.destroy).pack(fill="x", pady=(6, 0))
+        tk.Label(frame, text="Closing this window stops the FundTrail server.",
+                 font=(_UI_FONT, 8), fg="#64748b").pack(anchor="w", pady=(10, 0))
+        root.eval("tk::PlaceWindow . center")
+        root.mainloop()
+    except Exception:
+        # No tkinter: keep the server alive until the process is killed.
+        try:
+            while server_proc.is_alive():
+                time.sleep(1)
+        except KeyboardInterrupt:
+            pass
 
 
 class _SaveApi:
@@ -335,9 +393,9 @@ def _startup_splash():
         inner = tk.Frame(frame, bg="white")
         inner.pack(fill="both", expand=True)
         tk.Label(inner, text="FundTrail", bg="white", fg="#0a2e63",
-                 font=("Segoe UI", 14, "bold")).pack(pady=(18, 2))
+                 font=(_UI_FONT, 14, "bold")).pack(pady=(18, 2))
         tk.Label(inner, text="Starting, please wait…", bg="white", fg="#475569",
-                 font=("Segoe UI", 10)).pack()
+                 font=(_UI_FONT, 10)).pack()
 
         done = threading.Event()
 
@@ -359,37 +417,62 @@ def _startup_splash():
 
 
 if __name__ == "__main__":
-    server_thread = threading.Thread(target=_run_server, daemon=True)
-    server_thread.start()
-    # Splash while Flask warms up (also replaces the old fixed 1.5 s sleep),
-    # then the copyable credentials dialog — both on the main thread, before
-    # pywebview takes it over (pywebview MUST own the main thread on Windows).
+    import atexit
+    import multiprocessing
+
+    # REQUIRED first statement for a frozen (PyInstaller) Windows build: the spawned
+    # server process re-executes this exe, and freeze_support() diverts that re-entry
+    # into the child target instead of opening a second window.
+    multiprocessing.freeze_support()
+
+    # Fix: exe "Not Responding" — the server runs in its OWN PROCESS (not a thread),
+    # so the window process's GIL is never held by pandas/openpyxl/PDF work.
+    server_proc = multiprocessing.Process(target=_serve_process, name="fundtrail-server", daemon=True)
+    server_proc.start()
+    atexit.register(_stop_server, server_proc)
+
+    # Splash while the server process warms up, then the copyable credentials dialog —
+    # both on the main thread, before pywebview takes it over (pywebview MUST own the
+    # main thread on Windows).
     _startup_splash()
     _show_initial_credentials()
-    try:
-        import webview  # pywebview — native standalone window
 
-        # Fix: Issue 6 — safety net: any navigation download the JS interceptor
-        # misses still gets a native download dialog (pywebview >= 4.3).
-        webview.settings["ALLOW_DOWNLOADS"] = True
-        # Fix: Issue 9c — never auto-open devtools in the shipped build.
-        webview.settings["OPEN_DEVTOOLS_IN_DEBUG"] = False
-
-        # NOTE (Issue 5): pywebview has no window-icon API on Windows — the
-        # taskbar/title-bar icon comes from the exe's embedded resource
-        # (FundTrail.spec icon=...), so nothing to set here.
-        _SaveApi.window = webview.create_window(
-            "FundTrail", _URL, width=1280, height=820,
-            # Fix: Issue 9c — floor the window size (layout thrash on tiny sizes)
-            # and enable native text selection (officers copy account numbers).
-            min_size=(800, 600), text_select=True,
-            js_api=_SaveApi(),
-        )
-        webview.start()
-    except Exception as _wexc:
-        _report_crash("Native window failed — opening in the browser instead", _wexc)
+    if _browser_mode_requested():
+        _run_browser_mode(server_proc)
+    else:
         try:
-            webbrowser.open(_URL)
-        except Exception:
-            pass
-        server_thread.join()  # keep process + server alive (no console to wait on)
+            import webview  # pywebview — native standalone window
+
+            # Fix: Issue 6 — safety net: any navigation download the JS interceptor
+            # misses still gets a native download dialog (pywebview >= 4.3).
+            webview.settings["ALLOW_DOWNLOADS"] = True
+            # Fix: Issue 9c — never auto-open devtools in the shipped build.
+            webview.settings["OPEN_DEVTOOLS_IN_DEBUG"] = False
+
+            # NOTE (Issue 5): pywebview has no window-icon API on Windows — the
+            # taskbar/title-bar icon comes from the exe's embedded resource
+            # (FundTrail.spec icon=...), so nothing to set here.
+            _SaveApi.window = webview.create_window(
+                "FundTrail", _URL, width=1280, height=820,
+                # Fix: Issue 9c — floor the window size (layout thrash on tiny sizes)
+                # and enable native text selection (officers copy account numbers).
+                min_size=(800, 600), text_select=True,
+                js_api=_SaveApi(),
+            )
+            if os.name == "nt":
+                # Fix: exe freeze — force the Chromium/WebView2 backend. Without this,
+                # pywebview can silently fall back to the legacy MSHTML engine, which
+                # renders the app as a blank/frozen-looking page.
+                webview.start(gui="edgechromium")
+            else:
+                webview.start()
+        except Exception as _wexc:
+            _report_crash(
+                "Native window failed — opening in the browser instead.\n"
+                "Tip: create a BROWSER_MODE.txt file in the FundTrail data folder to "
+                "always start in the browser.",
+                _wexc,
+            )
+            _run_browser_mode(server_proc)
+
+    _stop_server(server_proc)

@@ -59,6 +59,16 @@ if exist "dist\FundTrail\FundTrail.exe" (
     echo  Creating Windows installer...
     echo ============================================================
 
+    REM Fix: exe "Not Responding" on machines without the WebView2 runtime — fetch
+    REM Microsoft's Evergreen bootstrapper so FundTrail.iss can install it when the
+    REM target machine lacks the runtime. Skipped silently if already downloaded;
+    REM a failed download only skips the runtime check (installer still builds).
+    if not exist installer_assets mkdir installer_assets
+    if not exist "installer_assets\MicrosoftEdgeWebView2Setup.exe" (
+        echo [%date% %time%] Downloading WebView2 Evergreen bootstrapper...
+        powershell -NoProfile -Command "try { Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile 'installer_assets\MicrosoftEdgeWebView2Setup.exe' } catch { exit 1 }" || echo WARNING: WebView2 bootstrapper download failed - the installer will skip the runtime check.
+    )
+
     REM Use !ProgramFiles(x86)! (delayed expansion), NOT %ProgramFiles(x86)%: the
     REM literal ")" in "(x86)" closes this parenthesised if-block at parse time and
     REM causes ". was unexpected at this time".

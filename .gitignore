@@ -79,3 +79,6 @@ report_assets/
 # ----- Internship report (local only; figures embed case PII) -----
 FundTrail_Internship_Report.tex
 FundTrail_Internship_Report.pdf
+
+# WebView2 bootstrapper downloaded by build_exe.bat (build artifact)
+installer_assets/
