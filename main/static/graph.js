@@ -46,8 +46,8 @@ async function fetchBranchInfo(ifsc) {
   if (!ifsc) return { BRANCH: 'Unknown' };
   const key = String(ifsc).toUpperCase();
   if (branchCache.has(key)) {
-    return {
-      BRANCH: branchCache.get(key),
+    return { 
+      BRANCH: branchCache.get(key), 
       PHONE: branchPhoneCache.get(key) || '',
       STATE: branchStateCache.get(key) || 'Unknown',
       DISTRICT: branchDistrictCache.get(key) || ''
@@ -67,21 +67,22 @@ async function fetchBranchInfo(ifsc) {
       district = data?.CITY2 || data?.City2 || data?.city2 || data?.DISTRICT || data?.District || data?.DISTRICT_NAME || data?.district || '';
     }
   } catch (_) { }
-  // Virtual UPI / merchant routing IFSCs (e.g. YESB0YBLUPI, YESB0PTMUPI, INDB0MERCHA)
-  // have no physical branch in the RBI registry — label them instead of "Unknown".
-  function isVirtualUpiIfsc(code) {
-    if (!code) return false;
-    const upper = String(code).toUpperCase();
-    return upper.includes('UPI') || upper.includes('MERCH') || upper === 'NAN';
+  function isVirtualUpiIfsc(ifsc) {
+    if (!ifsc) return false;
+    const upper = String(ifsc).toUpperCase();
+    return upper.endsWith('UPI') || upper.includes('MERCH') || upper.includes('UPI') || upper === 'NAN';
   }
+
   const finalBranch = branch && String(branch).trim() ? String(branch).trim() : (isVirtualUpiIfsc(key) ? 'Virtual UPI / Merchant' : 'Unknown');
   const finalPhone = phone || '';
   const finalState = state && String(state).trim() ? String(state).trim() : (isVirtualUpiIfsc(key) ? 'UPI / Merchant Node' : 'Unknown');
   const finalDistrict = district && String(district).trim() ? String(district).trim() : '';
+  
   branchCache.set(key, finalBranch);
   branchPhoneCache.set(key, finalPhone);
   branchStateCache.set(key, finalState);
   branchDistrictCache.set(key, finalDistrict);
+  
   return { BRANCH: finalBranch, PHONE: finalPhone, STATE: finalState, DISTRICT: finalDistrict };
 }
 
@@ -133,26 +134,14 @@ const holdModalOverlay = document.getElementById('holdModalOverlay');
 const holdTableBody = document.getElementById('holdTableBody');
 const holdStatusText = document.getElementById('holdStatusText');
 const closeHoldModalBtn = document.getElementById('closeHoldModal');
+const holdFilterMenu = document.getElementById('holdFilterMenu');
 
-// Fix: Issue 4 — funnel popover machinery replaced by initFilterBar (filter-bar.js)
+// Hold table filter state
 let holdRowsData = [];
-
-// Fix: Issue 6 — graph page loads no app.js, so intercept the Case-Excel anchor
-// here: inside the exe, fetch the bytes and open the native Save-As dialog.
-(function () {
-  const dlBtn = document.getElementById('downloadExcelBtn');
-  if (!dlBtn) return;
-  dlBtn.addEventListener('click', (e) => {
-    const api = globalThis.pywebview && globalThis.pywebview.api;
-    if (!api || !api.save_file) return; // browser: normal download
-    e.preventDefault();
-    const href = dlBtn.getAttribute('href');
-    fetch(href, { credentials: 'same-origin' })
-      .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); })
-      .then(blob => saveBlobCompat(blob, `Case_${typeof ackNo !== 'undefined' ? ackNo : 'export'}.xlsx`))
-      .catch(err => showToast('Download failed: ' + (err && err.message ? err.message : err), 'error'));
-  });
-})();
+let holdFilters = {};
+let holdSort = { column: null, direction: null };
+let currentHoldFilterColumn = null;
+let holdFilterDocHandler = null;
 
 if (closeHoldModalBtn) {
   closeHoldModalBtn.onclick = closeHoldModal;
@@ -180,6 +169,10 @@ async function openHoldPopup() {
   holdModalOverlay.style.display = 'flex';
   if (holdStatusText) holdStatusText.textContent = 'Loading...';
   if (holdTableBody) holdTableBody.textContent = '';
+  holdFilters = {};
+  holdSort = { column: null, direction: null };
+  currentHoldFilterColumn = null;
+  if (holdFilterMenu) holdFilterMenu.style.display = 'none';
 
   try {
     const res = await fetch(`/put_on_hold_transactions/${ackNo}`);
@@ -216,18 +209,25 @@ function renderHoldTable(rows) {
   }
 
   if (holdStatusText) holdStatusText.textContent = '';
-  renderHoldRows();
+  applyHoldFilters();
 
-  // Fix: Issue 4 — reusable filter bar (search + dropdowns + amount range + sort)
-  if (typeof initFilterBar === 'function') {
-    initFilterBar('hold-table', {
-      search: ['account', 'bank', 'branch'],
-      dropdowns: ['bank', 'state', 'mrm_status'],
-      amountRange: true,
-      sortable: true,
-      countLabel: 'Showing {x} of {y} entries'
+  // Attach filter button listeners
+  if (holdModalOverlay) {
+    holdModalOverlay.querySelectorAll('.hold-filter-btn').forEach(btn => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        showHoldFilterMenu(btn);
+      };
     });
   }
+
+  holdTableBody.querySelectorAll('.hold-account-link').forEach(link => {
+    link.addEventListener('click', (e) => {
+      e.preventDefault();
+      const acc = link.dataset.accountNumber;
+      expandHoldAccount(acc);
+    });
+  });
 }
 
 function formatHoldValue(row, column) {
@@ -261,14 +261,23 @@ function formatHoldValue(row, column) {
 
 // normalizeFilterValue, getHoldSortValue, and sortHoldRows are loaded from graph-helpers.js
 
-// Fix: Issue 4 — render ALL rows once; filtering/sorting is done in the DOM by initFilterBar
-function renderHoldRows() {
+function applyHoldFilters() {
   if (!holdTableBody) return;
+  const filtered = holdRowsData.filter(row => {
+    return Object.entries(holdFilters).every(([col, selected]) => {
+      if (!selected || selected.size === 0) return true;
+      const value = normalizeFilterValue(col, formatHoldValue(row, col));
+      return selected.has(value);
+    });
+  });
+
+  const sortedRows = sortHoldRows(filtered, holdSort.column, holdSort.direction);
+
   holdTableBody.textContent = '';
 
   const fragment = document.createDocumentFragment();
 
-  holdRowsData.forEach((row, idx) => {
+  sortedRows.forEach((row, idx) => {
     const tr = document.createElement('tr');
 
     // Checkbox
@@ -295,11 +304,10 @@ function renderHoldRows() {
     tdAccount.appendChild(link);
     tr.appendChild(tdAccount);
 
-    // Other Columns (state added for the filter bar State dropdown)
+    // Other Columns
     const columns = [
       row.bank_name || 'N/A',
       row.branch_name || 'N/A',
-      row.state || 'N/A',
       row.ifsc_code || 'N/A',
       formatHoldValue(row, 'amount'),
       formatHoldValue(row, 'mrm_status'),
@@ -330,6 +338,193 @@ function renderHoldRows() {
   // No per-row letter buttons; header edit (pencil) opens the letter popup for selected rows
 }
 
+function showHoldFilterMenu(button) {
+  if (!holdFilterMenu) return;
+  const column = button.dataset.column;
+  currentHoldFilterColumn = column;
+
+  const allValues = [...new Set(
+    holdRowsData.map(row => normalizeFilterValue(column, formatHoldValue(row, column)))
+  )].sort((a, b) => {
+    const aNum = typeof a === 'number';
+    const bNum = typeof b === 'number';
+    if (aNum && bNum) return a - b;
+    if (aNum) return -1;
+    if (bNum) return 1;
+    return String(a).localeCompare(String(b), undefined, { numeric: true });
+  });
+
+  const selected = holdFilters[column]
+    ? new Set([...holdFilters[column]].map(v => normalizeFilterValue(column, v)))
+    : new Set(allValues);
+
+  holdFilterMenu.textContent = '';
+
+  // Header
+  const headerDiv = document.createElement('div');
+  headerDiv.className = 'menu-header';
+  const headerSpan = document.createElement('span');
+  headerSpan.textContent = `Filter by ${button.parentElement?.textContent?.trim() || column}`;
+  headerDiv.appendChild(headerSpan);
+  const closeBtn = document.createElement('button');
+  closeBtn.setAttribute('aria-label', 'Close filter');
+  closeBtn.style.cssText = 'border:none;background:none;cursor:pointer;font-size:16px;';
+  closeBtn.textContent = '×';
+  headerDiv.appendChild(closeBtn);
+  holdFilterMenu.appendChild(headerDiv);
+
+  // Search
+  const searchDiv = document.createElement('div');
+  searchDiv.className = 'menu-search';
+  searchDiv.style.cssText = 'padding: 8px 12px; border-bottom: 1px solid #e5e7eb;';
+  const searchInput = document.createElement('input');
+  searchInput.type = 'text';
+  searchInput.placeholder = 'Search...';
+  searchInput.style.cssText = 'width: 100%; padding: 6px; border: 1px solid #d1d5db; border-radius: 4px; font-size: 13px;';
+  searchDiv.appendChild(searchInput);
+  holdFilterMenu.appendChild(searchDiv);
+
+  // Sort
+  const sortDiv = document.createElement('div');
+  sortDiv.className = 'menu-sort';
+  const ascBtn = document.createElement('button');
+  ascBtn.type = 'button';
+  ascBtn.dataset.sort = 'asc';
+  ascBtn.textContent = 'Ascending ↑';
+  sortDiv.appendChild(ascBtn);
+  const descBtn = document.createElement('button');
+  descBtn.type = 'button';
+  descBtn.dataset.sort = 'desc';
+  descBtn.textContent = 'Descending ↓';
+  sortDiv.appendChild(descBtn);
+  holdFilterMenu.appendChild(sortDiv);
+
+  // Actions
+  const actionsDiv = document.createElement('div');
+  actionsDiv.className = 'menu-actions';
+  const selectAllBtn = document.createElement('button');
+  selectAllBtn.type = 'button';
+  selectAllBtn.dataset.action = 'select-all';
+  selectAllBtn.textContent = 'Select All';
+  actionsDiv.appendChild(selectAllBtn);
+  const clearAllBtn = document.createElement('button');
+  clearAllBtn.type = 'button';
+  clearAllBtn.dataset.action = 'clear-all';
+  clearAllBtn.textContent = 'Clear';
+  actionsDiv.appendChild(clearAllBtn);
+  holdFilterMenu.appendChild(actionsDiv);
+
+  // Body
+  const bodyDiv = document.createElement('div');
+  bodyDiv.className = 'menu-body';
+  allValues.forEach(val => {
+    const label = document.createElement('label');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.value = val;
+    if (selected.has(val)) cb.checked = true;
+    label.appendChild(cb);
+    const span = document.createElement('span');
+    span.textContent = val;
+    label.appendChild(span);
+    bodyDiv.appendChild(label);
+  });
+  holdFilterMenu.appendChild(bodyDiv);
+
+  // Footer
+  const footerDiv = document.createElement('div');
+  footerDiv.className = 'menu-footer';
+  const resetBtn = document.createElement('button');
+  resetBtn.className = 'clear-btn';
+  resetBtn.type = 'button';
+  resetBtn.dataset.action = 'reset';
+  resetBtn.textContent = 'Reset';
+  footerDiv.appendChild(resetBtn);
+  const applyBtn = document.createElement('button');
+  applyBtn.className = 'apply-btn';
+  applyBtn.type = 'button';
+  applyBtn.dataset.action = 'apply';
+  applyBtn.textContent = 'Apply';
+  footerDiv.appendChild(applyBtn);
+  holdFilterMenu.appendChild(footerDiv);
+
+  const rect = button.getBoundingClientRect();
+  holdFilterMenu.style.top = `${rect.bottom + globalThis.scrollY + 4}px`;
+  holdFilterMenu.style.left = `${rect.left + globalThis.scrollX}px`;
+  holdFilterMenu.style.display = 'block';
+  holdFilterMenu.setAttribute('aria-hidden', 'false');
+
+  // Search functionality
+  // searchInput is already defined above
+  searchInput.focus();
+  searchInput.onclick = (e) => e.stopPropagation();
+  searchInput.oninput = (e) => {
+    const term = e.target.value.toLowerCase();
+    holdFilterMenu.querySelectorAll('.menu-body label').forEach(label => {
+      const text = label.textContent.toLowerCase();
+      label.style.display = text.includes(term) ? '' : 'none';
+    });
+  };
+
+  const closeMenu = () => {
+    holdFilterMenu.style.display = 'none';
+    holdFilterMenu.setAttribute('aria-hidden', 'true');
+    if (holdFilterDocHandler) {
+      document.removeEventListener('click', holdFilterDocHandler);
+      holdFilterDocHandler = null;
+    }
+  };
+
+  holdFilterMenu.querySelector('.menu-header button').onclick = (e) => {
+    e.stopPropagation();
+    closeMenu();
+  };
+
+  holdFilterMenu.querySelectorAll('.menu-sort button').forEach(btn => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      holdSort = { column, direction: btn.dataset.sort };
+      applyHoldFilters();
+      closeMenu();
+    };
+  });
+
+  holdFilterMenu.querySelectorAll('.menu-actions button').forEach(btn => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const action = btn.dataset.action;
+      holdFilterMenu.querySelectorAll('.menu-body input[type="checkbox"]').forEach(cb => {
+        cb.checked = action === 'select-all';
+      });
+    };
+  });
+
+  holdFilterMenu.querySelector('.menu-footer .clear-btn').onclick = (e) => {
+    e.stopPropagation();
+    holdFilters[column] = new Set();
+    applyHoldFilters();
+    closeMenu();
+  };
+
+  holdFilterMenu.querySelector('.menu-footer .apply-btn').onclick = (e) => {
+    e.stopPropagation();
+    const selectedValues = new Set();
+    holdFilterMenu.querySelectorAll('.menu-body input[type="checkbox"]').forEach(cb => {
+      if (cb.checked) selectedValues.add(normalizeFilterValue(column, cb.value));
+    });
+    holdFilters[column] = selectedValues;
+    applyHoldFilters();
+    closeMenu();
+  };
+
+  holdFilterDocHandler = function onDocClick(evt) {
+    if (holdFilterMenu && !holdFilterMenu.contains(evt.target) && evt.target !== button) {
+      closeMenu();
+    }
+  };
+  document.addEventListener('click', holdFilterDocHandler);
+}
+
 // ── Repeated accounts ──────────────────────────────────────────────────────
 // A "repeated account" is the SAME account number that appears as a node in TWO
 // OR MORE distinct positions of the fund trail — i.e. a mule / intermediary that
@@ -355,10 +550,7 @@ function findRepeatedAccounts() {
   const overlay = document.getElementById('repeatModalOverlay');
   if (tbody) {
     tbody.innerHTML = '';
-
-    // Full-hierarchy traversal: unlike .descendants(), this also walks collapsed
-    // (_children) and isolated-path (_original_children) branches so every
-    // occurrence of the account is found for location resolution.
+    
     function findNodesInFullHierarchy(node, accountNumber) {
       const matches = [];
       const target = String(accountNumber).trim();
@@ -388,6 +580,7 @@ function findRepeatedAccounts() {
         `<td class="repeat-location-cell" style="padding:6px 10px;color:#94a3b8;font-style:italic;">Loading...</td>` +
         `<td class="repeat-cases-cell" style="padding:6px 10px;color:#94a3b8;font-style:italic;">Checking...</td>` +
         `<td style="padding:6px 10px;"></td>`;
+      
       const btn = document.createElement('button');
       btn.textContent = 'Locate';
       btn.style.cssText =
@@ -395,42 +588,51 @@ function findRepeatedAccounts() {
       btn.onclick = () => locateRepeatedAccount(r.account);
       tr.lastElementChild.appendChild(btn);
       tbody.appendChild(tr);
-      rowElements.push({
-        rowData: r,
+      
+      rowElements.push({ 
+        rowData: r, 
         cell: tr.querySelector('.repeat-location-cell'),
         casesCell: tr.querySelector('.repeat-cases-cell')
       });
     });
 
-    // Resolve locations and cross-case matches in the background
+    // Asynchronously resolve locations and other cases in the background
     rowElements.forEach(async ({ rowData, cell, casesCell }) => {
       const matchingNodes = findNodesInFullHierarchy(currentRoot, rowData.account);
       const locations = [];
       for (const n of matchingNodes) {
         const ifsc = n.data.ifsc;
         if (!ifsc) continue;
+        
+        // Asynchronously fetch full details from backend to ensure data is loaded
         const info = await fetchBranchInfo(ifsc);
         const state = info?.STATE || 'Unknown';
         const district = info?.DISTRICT || '';
+        
         let locStr = state;
         if (state.toLowerCase().includes('Sample State') || state.toLowerCase().includes('Sample State')) {
-          locStr = district && district.trim() ? `Sample State (${district.trim()})` : 'Sample State';
+          if (district && district.trim()) {
+            locStr = `Sample State (${district.trim()})`;
+          } else {
+            locStr = `Sample State`;
+          }
         }
         if (locStr && !locations.includes(locStr)) {
           locations.push(locStr);
         }
       }
-      // Hide "Unknown" whenever at least one real location resolved
       let filteredLocations = locations.filter(loc => loc !== 'Unknown');
       if (filteredLocations.length === 0 && locations.includes('Unknown')) {
         filteredLocations = ['Unknown'];
       }
+      const locationText = filteredLocations.join(', ') || '—';
       if (cell) {
-        cell.textContent = filteredLocations.join(', ') || '—';
+        cell.textContent = locationText;
         cell.style.color = '';
         cell.style.fontStyle = '';
       }
 
+      // Check other cases/acknowledgements
       let otherCasesText = 'None';
       try {
         const res = await fetch(`/account_cases/${encodeURIComponent(rowData.account)}`);
@@ -454,16 +656,6 @@ function findRepeatedAccounts() {
   }
   if (empty) empty.style.display = rows.length ? 'none' : 'block';
   if (overlay) overlay.style.display = 'flex';
-  // Fix: Issue 4 — reusable filter bar on the repeated-accounts list
-  if (typeof initFilterBar === 'function') {
-    initFilterBar('repeated-table', {
-      search: ['account', 'bank'],
-      dropdowns: ['bank'],
-      customRange: { key: 'count', label: 'Times seen (min/max)' },
-      sortable: true,
-      countLabel: 'Showing {x} of {y} accounts'
-    });
-  }
   return rows.length;
 }
 
@@ -487,36 +679,17 @@ function expandNodesInPath(path) {
   });
 }
 
-let holdPulseTimer = null;
-
-// Stop the Locate pulse everywhere (single owner of the highlight lifetime).
-function stopHoldPulse() {
-  if (holdPulseTimer) { clearTimeout(holdPulseTimer); holdPulseTimer = null; }
-  if (g) g.selectAll('.node rect.hold-highlight').classed('hold-highlight', false);
-  if (svg) svg.on('pointerdown.holdPulse', null);
-}
-
 function highlightHoldNode(accountNumber) {
   if (!g || !accountNumber) return;
-  // Fix: Locate pulse — stop any node currently pulsing so only one pulses at a time
-  stopHoldPulse();
+  g.selectAll('.node rect').classed('hold-highlight', false);
   let matchedNodes = [];
   g.selectAll('.node').each(function (d) {
     const name = d?.data?.name ? String(d.data.name).trim() : '';
     if (name === String(accountNumber).trim()) {
-      const rect = d3.select(this).select('rect');
-      const rectNode = rect.node();
-      // Fix: force reflow so a repeat Locate on the same node restarts the animation
-      if (rectNode) void rectNode.getBoundingClientRect();
-      rect.classed('hold-highlight', true);
+      d3.select(this).select('rect').classed('hold-highlight', true);
       matchedNodes.push(d);
     }
   });
-  // JS-owned pulse lifetime: 15s or the next click on the graph — deterministic on
-  // every machine (animationend + prefers-reduced-motion made it stop after ~3s or
-  // instantly depending on the laptop's OS animation settings).
-  holdPulseTimer = setTimeout(stopHoldPulse, 15000);
-  if (svg) svg.on('pointerdown.holdPulse', stopHoldPulse);
 
   if (matchedNodes.length === 1 && svg) {
     const matchedNode = matchedNodes[0];
@@ -1094,16 +1267,6 @@ function toggleExpandAllNodes() {
 
   const revealNextLayer = () => {
     if (!expandAllActive) { expandAllAnimating = false; return; }  // user collapsed mid-run
-
-    // Fix: Issue 9e — cap visible nodes; rendering thousands of SVG nodes at
-    // once freezes WebView2 on low-end hardware. Deeper branches still open
-    // individually on click.
-    const MAX_VISIBLE_NODES = 500;
-    if (currentRoot.descendants().length >= MAX_VISIBLE_NODES) {
-      expandAllAnimating = false;
-      showToast(`Showing the first ${MAX_VISIBLE_NODES} nodes — click a branch to expand it further.`, 'info');
-      return;
-    }
 
     let openedAny = false;
     const queue = [currentRoot];
@@ -1710,17 +1873,11 @@ function drawTree(root) {
           const formSectionId = 'holdFormFields';
           const toggleBtnId = 'openHoldFormBtn';
 
-          let html = `<div style="display:flex; align-items:center; gap:10px; margin-bottom:6px;">`;
-          html += `<strong style="margin:0;">Hold Transaction Details</strong>`;
-          // small doc-style icon (from screenshot) to toggle the court/refund form
-          html += `<button id="${toggleBtnId}" title="Show/Hide court & refund info" aria-label="Show or hide court and refund info" aria-expanded="false" style="background:#ede9fe; border:1px solid #c4b5fd; border-radius:8px; width:32px; height:32px; display:flex; align-items:center; justify-content:center; cursor:pointer; padding:0; box-shadow: inset 0 0 0 1px #e5e7eb;">`;
-          html += `<svg viewBox="0 0 32 40" width="18" height="22" aria-hidden="true" focusable="false">`;
-          html += `<rect x="4" y="4" width="24" height="32" rx="2" ry="2" fill="#ede9fe" stroke="#c4b5fd" stroke-width="2"></rect>`;
-          html += `<rect x="8" y="10" width="12" height="2" fill="#a78bfa"></rect>`;
-          html += `<rect x="8" y="16" width="16" height="2" fill="#a78bfa"></rect>`;
-          html += `<rect x="8" y="22" width="14" height="2" fill="#a78bfa"></rect>`;
-          html += `<rect x="8" y="28" width="10" height="2" fill="#a78bfa"></rect>`;
-          html += `</svg>`;
+          let html = `<div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:12px; gap:8px; flex-wrap:wrap; width:100%;">`;
+          html += `<strong style="margin:0; font-size:15px; color:#1e293b;">Hold Transaction Details</strong>`;
+          // Styled badge button saying "MRM Status 📄"
+          html += `<button id="${toggleBtnId}" title="MRM Status" aria-label="MRM Status" aria-expanded="false" style="background:#f5f3ff; border:1px solid #ddd6fe; border-radius:6px; padding:5px 9px; display:inline-flex; align-items:center; gap:5px; cursor:pointer; font-size:12px; font-weight:700; color:#6d28d9; transition:all 0.15s ease; box-shadow:0 1px 2px rgba(0,0,0,0.05);">`;
+          html += `<span>MRM Status</span><span>📄</span>`;
           html += `</button>`;
           html += `</div>`;
           html += `<strong>Layer:</strong> ${escapeHtml(d.data.layer - 2 || 'N/A')}<br>`;
@@ -2080,7 +2237,16 @@ function downloadHoldGraphPdf(path, ackNo) {
       }
       return response.blob();
     })
-    .then(blob => saveBlobCompat(blob, `FundTrail_${ackNo}.pdf`)) // Fix: Issue 6 — native Save-As in exe
+    .then(blob => {
+      const url = globalThis.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `FundTrail_${ackNo}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      globalThis.URL.revokeObjectURL(url);
+    })
     .catch(error => {
       console.error('Error generating PDF via backend:', error);
       showToast('Failed to generate PDF. Please try again.', 'error');

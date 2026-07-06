@@ -1,0 +1,50 @@
+name: Build Executables
+
+on:
+  push:
+    branches: [ main, harish2 ]
+  pull_request:
+    branches: [ main, harish2 ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+        
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install pyinstaller pywebview
+        pip install -r main/requirements.txt
+        
+    - name: Build with PyInstaller
+      run: |
+        pyinstaller --noconfirm --clean FundTrail.spec
+        
+    - name: Zip build artifact (Windows)
+      if: matrix.os == 'windows-latest'
+      run: |
+        Compress-Archive -Path dist/FundTrail/* -DestinationPath FundTrail-Windows.zip
+        
+    - name: Zip build artifact (Linux/macOS)
+      if: matrix.os != 'windows-latest'
+      run: |
+        cd dist && zip -r ../FundTrail-${{ runner.os }}.zip FundTrail
+        
+    - name: Upload artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: FundTrail-${{ matrix.os }}
+        path: FundTrail-*.zip

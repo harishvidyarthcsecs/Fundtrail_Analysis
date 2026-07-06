@@ -72,7 +72,6 @@ function computeRepeatedAccounts(root) {
     const node = stack.pop();
     if (!node) continue;
     const name = node.data?.name ? String(node.data.name).trim() : '';
-    // Skip D3 grouping/summary nodes (e.g. "+ 201 successful transfers (no hold)")
     const isSummary = node.data?.is_summary_node || (name.startsWith('+') && name.includes('transfers'));
     if (name && name !== 'N/A' && name.toUpperCase() !== 'NA' && !isSummary) {
       counts.set(name, (counts.get(name) || 0) + 1);
@@ -97,7 +96,6 @@ function computeRepeatedAccountDetails(root) {
     if (!node) continue;
     const d = node.data || {};
     const name = d.name ? String(d.name).trim() : '';
-    // Skip D3 grouping/summary nodes (e.g. "+ 201 successful transfers (no hold)")
     const isSummary = d.is_summary_node || (name.startsWith('+') && name.includes('transfers'));
     if (name && name !== 'N/A' && name.toUpperCase() !== 'NA' && !isSummary) {
       let e = map.get(name);
@@ -198,31 +196,6 @@ function sortHoldRows(rows, column, direction) {
   return sorted;
 }
 
-// Fix: Issue 6 — save a fetched blob. Inside the pywebview exe a normal
-// blob-URL click goes nowhere (no Downloads folder), so route the bytes to the
-// native Save-As dialog (window.pywebview.api.save_file). Browser: plain download.
-function saveBlobCompat(blob, name) {
-  const api = (typeof window !== 'undefined') && window.pywebview && window.pywebview.api;
-  if (api && api.save_file) {
-    return new Promise((resolve, reject) => {
-      const r = new FileReader();
-      r.onload = () => resolve(r.result);
-      r.onerror = reject;
-      r.readAsDataURL(blob);
-    }).then(dataUrl => api.save_file(dataUrl, name));
-  }
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.style.display = 'none';
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  URL.revokeObjectURL(url);
-  a.remove();
-  return Promise.resolve(name);
-}
-
 const helpers = {
   escapeHtml,
   deepCleanData,
@@ -234,8 +207,7 @@ const helpers = {
   findPathToAccount,
   normalizeFilterValue,
   getHoldSortValue,
-  sortHoldRows,
-  saveBlobCompat
+  sortHoldRows
 };
 
 if (typeof window !== 'undefined') {
