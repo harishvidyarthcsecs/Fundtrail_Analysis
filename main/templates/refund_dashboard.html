@@ -70,12 +70,7 @@
           <span class="badge {{ 'badge-closed' if st == 'Closed' else 'badge-progress' if st == 'Under Investigation' else 'badge-open' }}">{{ st }}</span></td>
         <td class="num">₹{{ '{:,.2f}'.format(c.held) }}</td>
         <td class="num">₹{{ '{:,.2f}'.format(c.refunded) }}</td>
-        <td class="num">
-          <div class="pct-cell">
-            <span class="progress-bar" style="width:70px"><span style="width:{{ [c.pct, 100]|min }}%"></span></span>
-            <span class="pct-val">{{ '%.1f'|format(c.pct) }}%</span>
-          </div>
-        </td>
+        <td class="num">{{ '%.1f'|format(c.pct) }}%</td>
         <td class="num">{{ c.txns }}</td>
         <td><a class="btn btn-ghost btn-sm" href="{{ url_for('graph_tree1', ack_no=c.ack_no) }}">Graph</a></td>
       </tr>
