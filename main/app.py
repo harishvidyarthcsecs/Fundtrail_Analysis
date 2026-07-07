@@ -133,11 +133,15 @@ from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.shared import Pt
+from xml.sax.saxutils import escape
+
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
+from reportlab.lib.styles import ParagraphStyle
 
 # ReportLab imports for PDF generation
 from reportlab.pdfgen import canvas
+from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 from xhtml2pdf import pisa
 
 # ---------------------------------------------------------------------------
@@ -3683,9 +3687,8 @@ def _atm_build_layer_map(ack_no):
     layer_map = {}
     try:
         txns = (
-            db.session.query(Transaction.to_account, Transaction.layer)
+            db.session.query(Transaction.to_account, Transaction.from_account, Transaction.layer)
             .filter(Transaction.ack_no == ack_no)
-            .filter(Transaction.to_account.isnot(None))
             .distinct()
             .all()
         )
@@ -3694,10 +3697,18 @@ def _atm_build_layer_map(ack_no):
             s = str(val).strip()
             return s[:-2] if s.endswith(".0") else s
 
-        for acc, lay in txns:
+        # Pass 1 — receive side (authoritative): to_account sits at the txn's own layer.
+        for acc, _fr, lay in txns:
             if acc:
                 layer_map[normalize_db_acc(acc)] = lay
                 layer_map[str(acc).strip()] = lay  # also keep the original
+        # Pass 2 — fallback for accounts only ever seen as senders (e.g. the victim
+        # account at layer 0): a layer-L txn's from_account sits at layer L-1.
+        for _to, acc, lay in txns:
+            if acc:
+                fr_layer = max((lay or 1) - 1, 0)
+                layer_map.setdefault(normalize_db_acc(acc), fr_layer)
+                layer_map.setdefault(str(acc).strip(), fr_layer)
         logger.info(f"[atm_data] Built layer map for {len(layer_map)} accounts")
     except Exception as e:
         logger.exception(f"[atm_data] Error building layer map: {e}")
@@ -5746,12 +5757,27 @@ def _repeated_accounts_breakdown(rep_src, all_cases):
     # Fix: Issue 7d — district-level repeated grouping (same style as repeated_by_state).
     # Sample State districts only (user ask): other states appear as totals in
     # repeated_by_state, not district-by-district.
+    # Robust TN matching: an account's headline state above is max() across all its
+    # transactions, which drops mixed-state accounts. Instead, count a repeated
+    # account here if ANY of its transactions is in Sample State (normalised, so raw
+    # "TN"/"Sample State" rows qualify too), grouped by its TN-side district.
     rep_by_district = {}
-    for r in repeated:
-        if (r["state"] or "").upper().replace(" ", "") != "Sample State":
-            continue
-        _key = (r["state"], r["district"])
-        rep_by_district[_key] = rep_by_district.get(_key, 0) + 1
+    if repeated:
+        _accs = [r["account"] for r in repeated]
+        _tn_cities = {}  # account -> set of normalised TN districts
+        for acc, st, ci in (
+            rep_src.with_entities(Transaction.account_number, Transaction.state, Transaction.city)
+            .filter(Transaction.account_number.in_(_accs))
+            .distinct()
+            .all()
+        ):
+            if normalise_state(st) == _TAMIL_NADU:
+                _tn_cities.setdefault(acc, set()).add(normalise_city(ci))
+        for _cities in _tn_cities.values():
+            named = sorted(c for c in _cities if c != "UNKNOWN")
+            district = named[0] if named else "UNKNOWN"  # deterministic: prefer a real name
+            _key = (_TAMIL_NADU, district)
+            rep_by_district[_key] = rep_by_district.get(_key, 0) + 1
     repeated_by_district = sorted(
         ({"state": k[0], "district": k[1], "mule_accounts": v} for k, v in rep_by_district.items()),
         key=lambda x: -x["mule_accounts"],
@@ -6069,83 +6095,89 @@ def view_analytics():
 @admin_required
 def download_logs():
     try:
-        now = datetime.now(timezone.utc)
-        start_of_day = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        end_of_day = start_of_day + timedelta(days=1)
-        logs = (
-            UsageLog.query.filter(UsageLog.timestamp >= start_of_day, UsageLog.timestamp < end_of_day)
-            .order_by(UsageLog.timestamp.asc())
-            .all()
+        # Full export: the entire UsageLog table, oldest first. All rows (plus their
+        # Paragraph flowables) are held in RAM — accepted trade-off for a complete log.
+        logs = UsageLog.query.order_by(UsageLog.timestamp.asc()).all()
+
+        ts_fmt = "%d %b %Y %H:%M:%S"  # matches the audit_logs page's `ist` filter
+        now_ist = to_ist(datetime.now(timezone.utc))
+
+        cell_style = ParagraphStyle("logCell", fontName="Helvetica", fontSize=8, leading=10)
+        title_style = ParagraphStyle("logTitle", fontName="Helvetica-Bold", fontSize=16, leading=20)
+        sub_style = ParagraphStyle(
+            "logSub", fontName="Helvetica", fontSize=9, leading=12, textColor=colors.HexColor("#475569")
         )
 
-        # PDF Generation
+        if logs:
+            rng = f"{to_ist(logs[0].timestamp).strftime(ts_fmt)} — {to_ist(logs[-1].timestamp).strftime(ts_fmt)}"
+        else:
+            rng = "no entries"
+        story = [
+            Paragraph("FundTrail — Usage Audit Log (Full Export)", title_style),
+            Spacer(1, 4),
+            Paragraph(
+                f"Generated: {now_ist.strftime(ts_fmt)} IST &nbsp;·&nbsp; "
+                f"Entries: {len(logs)} &nbsp;·&nbsp; Range (IST): {rng}",
+                sub_style,
+            ),
+            Spacer(1, 10),
+        ]
+
+        data = [["#", "Timestamp (IST)", "User", "Role", "Action", "Details (File / ACK)"]]
+        for i, entry in enumerate(logs, 1):
+            details = f"{entry.filename or ''} {entry.ack_no or ''}".strip()
+            data.append(
+                [
+                    str(i),
+                    to_ist(entry.timestamp).strftime(ts_fmt),
+                    Paragraph(escape(entry.username or ""), cell_style),
+                    entry.role or "",
+                    Paragraph(escape(entry.action or ""), cell_style),
+                    Paragraph(escape(details), cell_style),
+                ]
+            )
+
+        table = Table(data, colWidths=[28, 110, 110, 70, 160, None], repeatRows=1)
+        table.setStyle(
+            TableStyle(
+                [
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0a2e63")),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                    ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f1f5f9")]),
+                    ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#cbd5e1")),
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("FONTSIZE", (0, 0), (-1, -1), 8),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 5),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+                    ("TOPPADDING", (0, 0), (-1, -1), 3),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                ]
+            )
+        )
+        story.append(table)
+
+        def _footer(cnv, doc):
+            cnv.saveState()
+            cnv.setFont("Helvetica", 7)
+            cnv.setFillColor(colors.HexColor("#64748b"))
+            cnv.drawString(24, 18, f"FundTrail usage log · generated {now_ist.strftime(ts_fmt)} IST")
+            cnv.drawRightString(landscape(A4)[0] - 24, 18, f"Page {doc.page}")
+            cnv.restoreState()
+
         buf = io.BytesIO()
-        c = canvas.Canvas(buf, pagesize=landscape(A4))
-        _, height = landscape(A4)
-        y = height - 50
-
-        # Title
-        c.setFont("Helvetica-Bold", 16)
-        c.drawString(
-            30,
-            y,
-            f"Usage Logs - {start_of_day.astimezone(timezone(timedelta(hours=5, minutes=30))).strftime('%Y-%m-%d')}",
-        )
-        y -= 30
-
-        # Headers - Adjusted for Landscape (Width ~842)
-        c.setFont("Helvetica-Bold", 10)
-        c.drawString(30, y, "Timestamp")  # Left aligned
-        c.drawString(180, y, "User (Role)")  # ~150px space
-        c.drawString(350, y, "Action")  # ~150px space
-        c.drawString(500, y, "Details (File/Ack)")  # Rest of the space (~310px)
-        y -= 20
-        c.line(30, y + 15, 810, y + 15)  # Line spans full width
-
-        c.setFont("Helvetica", 9)
-
-        for l in logs:
-            if y < 50:
-                c.showPage()
-                y = height - 50
-                # Redraw headers on new page
-                c.setFont("Helvetica-Bold", 10)
-                c.drawString(30, y, "Timestamp")
-                c.drawString(180, y, "User (Role)")
-                c.drawString(350, y, "Action")
-                c.drawString(500, y, "Details (File/Ack)")
-                y -= 20
-                c.line(30, y + 15, 810, y + 15)
-                c.setFont("Helvetica", 9)
-
-            ts_ist = l.timestamp.replace(tzinfo=timezone.utc).astimezone(timezone(timedelta(hours=5, minutes=30)))
-            ts_str = ts_ist.strftime("%Y-%m-%d %H:%M:%S")
-            u = l.username or ""
-            r = l.role or ""
-            a = l.action or ""
-            f = l.filename or ""
-            an = l.ack_no or ""
-
-            details = f"{f} {an}".strip()
-            # No truncation
-
-            user_role = f"{u} ({r})"
-            if len(user_role) > 35:
-                user_role = user_role[:32] + "..."
-
-            c.drawString(30, y, ts_str)
-            c.drawString(180, y, user_role)
-            c.drawString(350, y, a)
-            c.drawString(500, y, details)
-
-            y -= 15
-
-        c.save()
+        SimpleDocTemplate(
+            buf,
+            pagesize=landscape(A4),
+            leftMargin=24,
+            rightMargin=24,
+            topMargin=30,
+            bottomMargin=34,
+            title="FundTrail Usage Logs",
+        ).build(story, onFirstPage=_footer, onLaterPages=_footer)
         buf.seek(0)
 
-        fname = (
-            f"usage_logs_{start_of_day.astimezone(timezone(timedelta(hours=5, minutes=30))).strftime('%Y-%m-%d')}.pdf"
-        )
+        fname = f"usage_logs_full_{now_ist.strftime('%Y-%m-%d')}.pdf"
         log_usage("download_logs")
         return send_file(buf, mimetype=MIME_PDF, as_attachment=True, download_name=fname)
     except Exception as e:
