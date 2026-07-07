@@ -292,11 +292,21 @@ def _stop_server(proc):
 
 
 def _browser_mode_requested():
-    """The user's 'alternate to the native window': FUNDTRAIL_BROWSER_MODE=1,
-    a --browser flag, or a BROWSER_MODE.txt marker in the data folder."""
+    """Explicit browser request (kept for back-compat; browser is now the default):
+    FUNDTRAIL_BROWSER_MODE=1, a --browser flag, or a BROWSER_MODE.txt marker in the
+    data folder. Wins over --window when both are given."""
     if os.environ.get("FUNDTRAIL_BROWSER_MODE") == "1" or "--browser" in sys.argv:
         return True
     return os.path.exists(os.path.join(_DATA_DIR, "BROWSER_MODE.txt"))
+
+
+def _window_mode_requested():
+    """Opt back into the native pywebview window (the WebView2 window was too slow
+    on officer machines, so the browser is the default): FUNDTRAIL_WINDOW_MODE=1,
+    a --window flag, or a WINDOW_MODE.txt marker in the data folder."""
+    if os.environ.get("FUNDTRAIL_WINDOW_MODE") == "1" or "--window" in sys.argv:
+        return True
+    return os.path.exists(os.path.join(_DATA_DIR, "WINDOW_MODE.txt"))
 
 
 def _run_browser_mode(server_proc):
@@ -315,8 +325,8 @@ def _run_browser_mode(server_proc):
         root.resizable(False, False)
         frame = tk.Frame(root, padx=20, pady=16)
         frame.pack(fill="both", expand=True)
-        tk.Label(frame, text="FundTrail is running", font=(_UI_FONT, 12, "bold")).pack(anchor="w")
-        tk.Label(frame, text=f"Open {_URL} in your browser.", font=(_UI_FONT, 10)).pack(anchor="w", pady=(4, 10))
+        tk.Label(frame, text="FundTrail is running in your browser", font=(_UI_FONT, 12, "bold")).pack(anchor="w")
+        tk.Label(frame, text=f"If it didn't open, visit {_URL}", font=(_UI_FONT, 10)).pack(anchor="w", pady=(4, 10))
         tk.Button(frame, text="Open in browser", command=lambda: webbrowser.open(_URL)).pack(fill="x")
         tk.Button(frame, text="Stop FundTrail", command=root.destroy).pack(fill="x", pady=(6, 0))
         tk.Label(frame, text="Closing this window stops the FundTrail server.",
@@ -437,9 +447,12 @@ if __name__ == "__main__":
     _startup_splash()
     _show_initial_credentials()
 
-    if _browser_mode_requested():
-        _run_browser_mode(server_proc)
-    else:
+    # Browser is the default UI (the WebView2 window was too slow / "not responding"
+    # on officer machines). The native window is opt-in via --window /
+    # FUNDTRAIL_WINDOW_MODE=1 / WINDOW_MODE.txt; an explicit --browser still wins.
+    # The server is already reachable here: _startup_splash() blocks on
+    # _wait_for_server() before this dispatch.
+    if _window_mode_requested() and not _browser_mode_requested():
         try:
             import webview  # pywebview — native standalone window
 
@@ -467,12 +480,9 @@ if __name__ == "__main__":
             else:
                 webview.start()
         except Exception as _wexc:
-            _report_crash(
-                "Native window failed — opening in the browser instead.\n"
-                "Tip: create a BROWSER_MODE.txt file in the FundTrail data folder to "
-                "always start in the browser.",
-                _wexc,
-            )
+            _report_crash("Native window failed — opening in the browser instead.", _wexc)
             _run_browser_mode(server_proc)
+    else:
+        _run_browser_mode(server_proc)
 
     _stop_server(server_proc)
