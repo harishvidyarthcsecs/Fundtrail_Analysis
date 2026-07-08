@@ -231,6 +231,91 @@ function saveBlobCompat(blob, name) {
   return Promise.resolve(name);
 }
 
+// Honest download progress for fetch-based exports: read the body with byte
+// progress (% when Content-Length is present; clamped — proxies can skew it).
+function readBlobWithProgress(response, onProgress) {
+  if (!response.body?.getReader) return response.blob();
+  const total = Number(response.headers.get('Content-Length') || 0);
+  const reader = response.body.getReader();
+  const chunks = [];
+  let received = 0;
+  const t0 = Date.now();
+  const step = () => reader.read().then((r) => {
+    if (r.done) return new Blob(chunks, { type: response.headers.get('Content-Type') || '' });
+    chunks.push(r.value);
+    received += r.value.length;
+    if (onProgress) {
+      const mbps = received / 1048576 / Math.max(0.001, (Date.now() - t0) / 1000);
+      onProgress(received, total, mbps);
+    }
+    return step();
+  });
+  return step();
+}
+
+// Progress toast for generated-file downloads (uses the page's toast stack,
+// same lookup as graph.js showToast). Returns {update, done, fail}.
+function progressToast(label) {
+  let stack = document.getElementById('toastStack') || document.querySelector('.toast-stack');
+  if (!stack) {
+    stack = document.createElement('div');
+    stack.id = 'toastStack';
+    stack.className = 'toast-stack';
+    document.body.appendChild(stack);
+  }
+  const toast = document.createElement('div');
+  toast.className = 'toast';
+  toast.setAttribute('role', 'status');
+  const body = document.createElement('div');
+  body.className = 't-msg';
+  const text = document.createElement('div');
+  text.textContent = `Preparing ${label}…`;
+  const barWrap = document.createElement('span');
+  barWrap.className = 'progress-bar';
+  barWrap.style.cssText = 'display:block;width:180px;margin-top:6px;height:6px;background:#e5e7eb;border-radius:9999px;overflow:hidden';
+  const bar = document.createElement('span');
+  bar.style.cssText = 'display:block;height:100%;width:0%;background:#1a56db;border-radius:9999px';
+  barWrap.appendChild(bar);
+  body.appendChild(text);
+  body.appendChild(barWrap);
+  toast.appendChild(body);
+  stack.appendChild(toast);
+  const close = (delay) => setTimeout(() => toast.remove(), delay);
+  return {
+    update(received, total, mbps) {
+      if (total > 0) {
+        const pct = Math.min(100, Math.round((received / total) * 100));
+        bar.style.width = `${pct}%`;
+        text.textContent = `${label} — ${pct}%${mbps ? ` • ${mbps.toFixed(1)} MB/s` : ''}`;
+      } else {
+        bar.style.width = '100%';
+        text.textContent = `${label} — ${(received / 1048576).toFixed(1)} MB…`;
+      }
+    },
+    done(msg) {
+      toast.className = 'toast success';
+      bar.style.width = '100%';
+      text.textContent = msg || `${label} — done`;
+      close(4000);
+    },
+    fail(msg, retryFn) {
+      toast.className = 'toast error';
+      text.textContent = msg || `${label} — failed`;
+      barWrap.remove();
+      if (retryFn) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn btn-secondary btn-sm';
+        b.style.marginTop = '6px';
+        b.textContent = 'Retry';
+        b.addEventListener('click', () => { toast.remove(); retryFn(); });
+        body.appendChild(b);
+      }
+      close(15000);
+    }
+  };
+}
+
 const helpers = {
   escapeHtml,
   deepCleanData,
@@ -244,7 +329,9 @@ const helpers = {
   normalizeFilterValue,
   getHoldSortValue,
   sortHoldRows,
-  saveBlobCompat
+  saveBlobCompat,
+  readBlobWithProgress,
+  progressToast
 };
 
 // Fix: SonarCloud javascript:S7764 — globalThis covers browser (=== window) and Node alike
