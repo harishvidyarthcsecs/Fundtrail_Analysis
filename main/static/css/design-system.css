@@ -487,6 +487,29 @@ dialog.modal-backdrop {
 .progress-bar { height: 6px; background: var(--color-surface-alt); border-radius: var(--radius-full); overflow: hidden; }
 .progress-bar > span { display: block; height: 100%; background: var(--color-primary); border-radius: var(--radius-full); transition: width var(--transition-normal); }
 
+/* ─── UPLOAD QUEUE LANES (index dropzone) ───────────────────── */
+.upload-lane {
+  display: flex; flex-direction: column; gap: var(--space-2);
+  border: 1px solid var(--color-border); border-radius: var(--radius-md);
+  padding: var(--space-3); margin-bottom: var(--space-2);
+  background: var(--color-surface);
+}
+.upload-lane .lane-head { display: flex; align-items: center; gap: var(--space-2); }
+.upload-lane .lane-name { font-weight: var(--font-semibold); overflow-wrap: anywhere; flex: 1; }
+.upload-lane .lane-size { color: var(--color-text-muted); font-size: var(--text-xs); white-space: nowrap; }
+.upload-lane .progress-bar { display: block; }
+.upload-lane .lane-meta {
+  font-family: var(--font-mono); font-size: var(--text-xs);
+  color: var(--color-text-secondary); font-variant-numeric: tabular-nums;
+  min-height: 1em;
+}
+.upload-lane .lane-meta:empty, .upload-lane .lane-actions:empty { display: none; }
+.upload-lane .lane-result {
+  background: var(--color-success-light); color: var(--color-text-primary);
+  border-radius: var(--radius-sm); padding: var(--space-2) var(--space-3);
+  font-size: var(--text-xs);
+}
+
 /* ─── DROPZONE (upload) ─────────────────────────────────────── */
 .dropzone {
   border: 2px dashed var(--color-border-strong); border-radius: var(--radius-lg);

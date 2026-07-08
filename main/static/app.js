@@ -309,4 +309,113 @@
       .then(function (savedPath) { if (savedPath) window.alert('Saved to:\n' + savedPath); })
       .catch(function (err) { window.alert('Export failed: ' + (err && err.message ? err.message : err)); });
   });
+
+  // ── Download feedback (real browsers) ─────────────────────────
+  // Reuses the flash-toast stack (#toastStack from _toasts.html) — never a second id.
+  function toastStack() {
+    var s = document.getElementById('toastStack');
+    if (!s) {
+      s = document.createElement('div');
+      s.id = 'toastStack';
+      s.className = 'toast-stack';
+      s.setAttribute('aria-live', 'polite');
+      document.body.appendChild(s);
+    }
+    return s;
+  }
+
+  // Progress toast handle for fetch-based downloads: update(pct, mbps) / done / fail(+Retry).
+  window.ftToastProgress = function (label) {
+    var el = document.createElement('div');
+    el.className = 'toast';
+    var body = document.createElement('div'); // single flex child (toast is a flex row)
+    var text = document.createElement('div');
+    text.textContent = 'Preparing ' + label + '…';
+    var barWrap = document.createElement('span');
+    barWrap.className = 'progress-bar';
+    barWrap.style.cssText = 'display:block;width:180px;margin-top:6px';
+    var bar = document.createElement('span');
+    bar.style.width = '0%';
+    barWrap.appendChild(bar);
+    body.appendChild(text);
+    body.appendChild(barWrap);
+    el.appendChild(body);
+    toastStack().appendChild(el);
+    function close(delay) { setTimeout(function () { el.remove(); }, delay); }
+    return {
+      update: function (received, total, mbps) {
+        if (total > 0) {
+          var pct = Math.min(100, Math.round(received / total * 100));
+          bar.style.width = pct + '%';
+          text.textContent = label + ' — ' + pct + '%' + (mbps ? ' • ' + mbps.toFixed(1) + ' MB/s' : '');
+        } else {
+          bar.style.width = '100%';
+          text.textContent = label + ' — ' + (received / 1048576).toFixed(1) + ' MB…';
+        }
+      },
+      done: function (msg) {
+        el.className = 'toast success';
+        bar.style.width = '100%';
+        text.textContent = msg || (label + ' — done');
+        close(4000);
+      },
+      fail: function (msg, retryFn) {
+        el.className = 'toast error';
+        text.textContent = msg || (label + ' — failed');
+        barWrap.remove();
+        if (retryFn) {
+          var b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'btn btn-secondary btn-sm mt-2';
+          b.textContent = 'Retry';
+          b.addEventListener('click', function () { el.remove(); retryFn(); });
+          body.appendChild(b);
+        }
+        close(15000);
+      }
+    };
+  };
+
+  // Read a fetch Response body with byte progress (Content-Length when present;
+  // clamped — a gzipping proxy can skew counts — indeterminate otherwise).
+  window.ftFetchBlobProgress = function (response, onProgress) {
+    if (!response.body || !response.body.getReader) return response.blob();
+    var total = +(response.headers.get('Content-Length') || 0);
+    var reader = response.body.getReader();
+    var chunks = [];
+    var received = 0;
+    var t0 = Date.now();
+    function step() {
+      return reader.read().then(function (r) {
+        if (r.done) return new Blob(chunks, { type: response.headers.get('Content-Type') || '' });
+        chunks.push(r.value);
+        received += r.value.length;
+        if (onProgress) {
+          var mbps = received / 1048576 / Math.max(0.001, (Date.now() - t0) / 1000);
+          onProgress(received, total, mbps);
+        }
+        return step();
+      });
+    }
+    return step();
+  };
+
+  // "Download started" toast for native GET download links (browser only — the
+  // pywebview interceptor above already handled its case and returned early).
+  document.addEventListener('click', function (e) {
+    var api = window.pywebview && window.pywebview.api;
+    if (api && api.save_file) return; // pywebview: handled by the interceptor
+    var a = e.target.closest && e.target.closest('a[href], [data-export]');
+    if (!a || e.defaultPrevented) return;
+    var url = a.getAttribute('href') || a.getAttribute('data-url') || '';
+    var path = url.split('?')[0];
+    if (!a.hasAttribute('data-export') && !DOWNLOAD_RE.test(path)) return;
+    // Do NOT preventDefault: the browser's own download manager stays in charge.
+    var name = a.getAttribute('data-export') || decodeURIComponent(path.split('/').pop() || 'file');
+    var el = document.createElement('div');
+    el.className = 'toast success';
+    el.textContent = 'Download started — ' + name;
+    toastStack().appendChild(el);
+    setTimeout(function () { el.remove(); }, 4000);
+  });
 })();

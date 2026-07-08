@@ -1660,9 +1660,11 @@
             console.error('Failed to generate letter for', acc, res.statusText);
             continue;
           }
-          const blob = await res.blob();
+          const _lt = progressToast(`${type}_Letter_${acc}.zip`);
+          const blob = await readBlobWithProgress(res, _lt.update);
           // Fix: Issue 6 — native Save-As in exe, plain download in browser
           await saveBlobCompat(blob, `${type}_Letter_${acc}.zip`);
+          _lt.done();
         }
       } catch (err) {
         console.error('Error generating letters', err);
@@ -1822,8 +1824,6 @@
           return;
         }
 
-        const blob = await res.blob();
-
         // Use filename from Content-Disposition header if available, else default
         let filename = `Letters_${ackNo}.zip`;
         const disposition = res.headers.get('Content-Disposition');
@@ -1835,8 +1835,12 @@
           }
         }
 
+        const _bt = progressToast(filename);
+        const blob = await readBlobWithProgress(res, _bt.update);
+
         // Fix: Issue 6 — native Save-As in exe, plain download in browser
         await saveBlobCompat(blob, filename);
+        _bt.done();
 
         closeLetterModal();
 
@@ -2058,9 +2062,9 @@
   </script>
 
   <!-- D3 already loaded once (vendored) in <head>; no second CDN copy needed. -->
-  <script src="{{ url_for('static', filename='js/graph-helpers.js') }}?v=3.9"></script>
+  <script src="{{ url_for('static', filename='js/graph-helpers.js') }}?v=4.0"></script>
   <script src="{{ url_for('static', filename='js/filter-bar.js') }}?v=1.1"></script>
-  <script src="{{ url_for('static', filename='graph.js') }}?v=5.0"></script>
+  <script src="{{ url_for('static', filename='graph.js') }}?v=5.1"></script>
   <!-- 🌟 Enhanced PROFESSIONAL LEGEND PANEL -->
   <div class="legend-box" style="
     display: none;

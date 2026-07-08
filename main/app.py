@@ -3001,6 +3001,22 @@ def _ux_register_complaints(acknos_in_excel, filename):
         logger.exception(f"Failed to register complaint rows for upload {filename}: {_ce}")
 
 
+def _wants_json():
+    """AJAX upload (upload-queue.js sends X-Requested-With) vs classic form POST."""
+    return (
+        request.headers.get("X-Requested-With") == "XMLHttpRequest"
+        or "application/json" in request.headers.get("Accept", "")
+    )
+
+
+def _upload_reply(message, category="danger", status=400):
+    """upload_excel failure reply: JSON for AJAX, flash+redirect for classic POSTs."""
+    if _wants_json():
+        return jsonify({"ok": False, "message": message, "category": category}), status
+    flash(message, category)
+    return redirect(ROUTE_INDEX)
+
+
 @app.route("/upload_excel", methods=["POST"])
 @login_required
 @limiter.limit("20 per hour")
@@ -3008,8 +3024,7 @@ def upload_excel():
     """Import a bank-transaction Excel file and rebuild the case's fund trail."""
     file = request.files.get("excel_file")
     if file is None or not file.filename:
-        flash("No file selected. Please choose a .xlsx or .xls file.", "warning")
-        return redirect(ROUTE_INDEX)
+        return _upload_reply("No file selected. Please choose a .xlsx or .xls file.", "warning")
 
     # secure_filename strips any directory components / path-traversal sequences;
     # enforce the .xlsx and .xls extensions case-insensitively on the *sanitised* name.
@@ -3017,8 +3032,7 @@ def upload_excel():
     is_xlsx = filename.lower().endswith(".xlsx") if filename else False
     is_xls = filename.lower().endswith(".xls") if filename else False
     if not filename or not (is_xlsx or is_xls):
-        flash("Invalid file type. Only .xlsx and .xls workbooks are accepted.", "warning")
-        return redirect(ROUTE_INDEX)
+        return _upload_reply("Invalid file type. Only .xlsx and .xls workbooks are accepted.", "warning")
     file_path = os.path.join(app.config["UPLOAD_FOLDER"], filename)
 
     # Use file lock to prevent race conditions
@@ -3046,8 +3060,7 @@ def upload_excel():
         except OSError:
             pass
         logger.warning("Rejected non-excel upload (bad magic bytes): %s", filename)
-        flash("That file is not a valid Excel workbook and was rejected.", "danger")
-        return redirect(ROUTE_INDEX)
+        return _upload_reply("That file is not a valid Excel workbook and was rejected.", "danger")
 
     # Any failure while parsing below would otherwise leave the saved working copy
     # orphaned in UPLOAD_FOLDER (an untracked, attacker-supplied blob). Track whether
@@ -3063,8 +3076,7 @@ def upload_excel():
             xls = pd.ExcelFile(file_path, engine=excel_engine)
         except Exception as e:
             logger.exception(f"Error reading Excel file: {str(e)}", exc_info=True)
-            flash("Error reading Excel file. Please ensure it is a valid Excel file.", "error")
-            return redirect(ROUTE_INDEX)
+            return _upload_reply("Error reading Excel file. Please ensure it is a valid Excel file.", "error", 422)
 
         sheet_name = _ux_resolve_sheet(xls, excel_engine)
 
@@ -3075,8 +3087,7 @@ def upload_excel():
             xls.close()
             if os.path.exists(file_path):
                 os.remove(file_path)
-            flash(f"File contains too many rows. Maximum {MAX_ROWS} rows allowed.", "error")
-            return redirect(ROUTE_INDEX)
+            return _upload_reply(f"File contains too many rows. Maximum {MAX_ROWS} rows allowed.", "error", 422)
 
         # Sanitize all cells in main dataframe
         for col in tx_df.columns:
@@ -3090,8 +3101,7 @@ def upload_excel():
         acknos_in_excel = sorted({_canon_ack(a) for a in tx_df[ack_col].dropna().unique()})
 
         if len(acknos_in_excel) == 0:
-            flash("⚠️ No Acknowledgement numbers found in the Excel file!", "warning")
-            return redirect(ROUTE_INDEX)
+            return _upload_reply("⚠️ No Acknowledgement numbers found in the Excel file!", "warning", 422)
 
         # ✅ Step 3: Dedup on ACK No. By default reject an upload whose ACK already
         # has transactions (prevents double-counted amounts / missing complaints).
@@ -3195,8 +3205,7 @@ def upload_excel():
         # block deletes the working copy on any failure).
         if not transactions:
             db.session.rollback()
-            flash("No valid transactions found in the file — nothing was saved.", "warning")
-            return redirect(ROUTE_INDEX)
+            return _upload_reply("No valid transactions found in the file — nothing was saved.", "warning", 422)
         db.session.commit()
         upload_persisted = True  # committed: the disk copy is now the legit download source
         log_usage("upload_excel", filename=filename)
@@ -3206,9 +3215,11 @@ def upload_excel():
         _saved = len(transactions)
         _skipped = len(skipped_rows)
         if _skipped or _saved < _total_rows:
-            flash(f"Uploaded {_total_rows} rows — saved {_saved} transactions, skipped {_skipped} rows (see log).", "warning")
+            _summary_msg = f"Uploaded {_total_rows} rows — saved {_saved} transactions, skipped {_skipped} rows (see log)."
+            _summary_cat = "warning"
         else:
-            flash(f"Uploaded {_total_rows} rows — saved {_saved} transactions.", "success")
+            _summary_msg = f"Uploaded {_total_rows} rows — saved {_saved} transactions."
+            _summary_cat = "success"
 
         # ── Per-officer isolation: register a Complaint per ACK (get-or-create)
         _ux_register_complaints(acknos_in_excel, filename)
@@ -3216,11 +3227,28 @@ def upload_excel():
         logger.info(
             f"[UPLOAD] Txn ID extraction summary: Found={txn_id_counts['found']}, Missing={txn_id_counts['missing']}"
         )
+        if _wants_json():
+            # Per-file result card for the upload queue (the finally block still runs).
+            return jsonify(
+                {
+                    "ok": True,
+                    "message": _summary_msg,
+                    "category": _summary_cat,
+                    "acks": acknos_in_excel,
+                    "rows_total": _total_rows,
+                    "rows_saved": _saved,
+                    "rows_skipped": _skipped,
+                    "filename": filename,
+                }
+            )
+        flash(_summary_msg, _summary_cat)
         flash("✅ Excel uploaded and data saved successfully.", "success")
 
     except Exception as e:
         db.session.rollback()
         logger.exception(f"Failed to process Excel: {e}", exc_info=True)
+        if _wants_json():
+            return jsonify({"ok": False, "message": "Failed to process Excel file. Please check the file format and try again.", "category": "danger"}), 500
         flash("Failed to process Excel file. Please check the file format and try again.", "danger")
     finally:
         # Close the workbook handle (Windows won't delete an open file) and purge the

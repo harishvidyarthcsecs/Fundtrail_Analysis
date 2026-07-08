@@ -2096,6 +2096,8 @@ function downloadHoldGraphPdf(path, ackNo) {
     'X-CSRFToken': _csrf
   };
 
+  const _pdfName = `FundTrail_${ackNo}.pdf`;
+  const _toast = progressToast(_pdfName); // honest download progress (graph-helpers.js)
   fetch('/download_fundtrail_pdf', {
     method: 'POST',
     headers: headers,
@@ -2105,11 +2107,12 @@ function downloadHoldGraphPdf(path, ackNo) {
       if (!response.ok) {
         throw new Error("Network response was not ok");
       }
-      return response.blob();
+      return readBlobWithProgress(response, _toast.update);
     })
-    .then(blob => saveBlobCompat(blob, `FundTrail_${ackNo}.pdf`)) // Fix: Issue 6 — native Save-As in exe
+    .then(blob => saveBlobCompat(blob, _pdfName)) // Fix: Issue 6 — native Save-As in exe
+    .then(() => _toast.done())
     .catch(error => {
       console.error('Error generating PDF via backend:', error);
-      showToast('Failed to generate PDF. Please try again.', 'error');
+      _toast.fail('Failed to generate PDF.', () => downloadHoldGraphPdf(path, ackNo));
     });
 }
