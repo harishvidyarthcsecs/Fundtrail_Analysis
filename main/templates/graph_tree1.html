@@ -491,22 +491,6 @@
       background-color: #0056b3;
     }
 
-    .btn-logout-header {
-      display: inline-block;
-      background-color: #dc3545;
-      color: white !important;
-      padding: 8px 16px;
-      border-radius: 6px;
-      font-weight: bold;
-      text-decoration: none;
-      font-size: 14px;
-      transition: background-color 0.2s;
-    }
-
-    .btn-logout-header:hover {
-      background-color: #bb2d3b;
-    }
-
     /* Header search input */
     .search-input {
       height: 36px;
@@ -865,11 +849,6 @@
       color: #0f172a !important;
       border-color: #94a3b8 !important;
     }
-    .logout-btn:hover {
-      background: #fee2e2 !important;
-      color: #b91c1c !important;
-      border-color: #fca5a5 !important;
-    }
   </style>
 </head>
 
@@ -919,25 +898,6 @@
         Dashboard
       </a>
 
-      <!-- Logout Button -->
-      <a href="{{ url_for('logout') }}" class="nav-button logout-btn" title="Logout" style="
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        background: #fef2f2;
-        color: #dc2626;
-        border: 1px solid #fee2e2;
-        padding: 8px 14px;
-        border-radius: 8px;
-        font-size: 13px;
-        font-weight: 600;
-        text-decoration: none;
-        height: 38px;
-        box-sizing: border-box;
-      }">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-        Logout
-      </a>
     </div>
 
   </header>
