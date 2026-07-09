@@ -212,7 +212,15 @@ function initFilterBar(tableId, config) {
     apply();
   });
 
-  table.parentNode.insertBefore(bar, table);
+  // If the table sits inside its own scroll box, mount the bar above that box so
+  // the bar stays put (and aligned) while the table scrolls under it.
+  let mount = table;
+  const scrollParent = table.parentNode;
+  if (scrollParent && scrollParent !== document.body) {
+    const oy = getComputedStyle(scrollParent).overflowY;
+    if (oy === 'auto' || oy === 'scroll') mount = scrollParent;
+  }
+  mount.parentNode.insertBefore(bar, mount);
 
   // ── Sorting ───────────────────────────────────────────────────────────
   function updateSortIndicators() {

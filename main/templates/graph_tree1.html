@@ -680,6 +680,13 @@
       color: var(--color-text-primary);
     }
 
+    /* Keep column headers pinned inside the modal's scroll box */
+    .hold-table thead th {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+    }
+
     .hold-filter-btn {
       background: var(--color-surface);
       border: 1px solid var(--color-border);
