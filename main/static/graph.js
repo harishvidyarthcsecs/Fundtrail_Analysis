@@ -1604,6 +1604,31 @@ function paintNodeRect(n, boxWidth, boxHeight) {
     });
 }
 
+// Long bank names overflow the 360px box cap — wrap onto a second tspan line
+// (max 2 lines, ellipsis beyond, full value in a <title> tooltip). Returns the
+// number of lines used so callers can shift the labels that follow.
+function appendWrappedLine(n, y, fill, prefix, value, maxChars) {
+  const full = `${prefix}${value}`;
+  const t = n.append('text')
+    .attr('x', 0).attr('y', y)
+    .attr('text-anchor', 'middle')
+    .style('font-size', '12px')
+    .style('fill', fill);
+  if (full.length <= maxChars) {
+    t.text(full);
+    return 1;
+  }
+  let cut = full.lastIndexOf(' ', maxChars);
+  if (cut < 10) cut = maxChars;
+  const line1 = full.slice(0, cut);
+  let line2 = full.slice(cut).trim();
+  if (line2.length > maxChars) line2 = line2.slice(0, maxChars - 1) + '…';
+  t.append('tspan').attr('x', 0).text(line1);
+  t.append('tspan').attr('x', 0).attr('dy', 15).text(line2);
+  t.append('title').text(full);
+  return 2;
+}
+
 function renderRootLabels(n) {
   n.append('text').attr('x', 0).attr('y', -10).attr('text-anchor', 'middle')
     .style('font-size', '13px').style('font-weight', 'bold').style('fill', 'var(--graph-node-text)')
@@ -1621,12 +1646,7 @@ function renderVictimLabels(n, d, victimNo) {
     .text(`Acc No: ${d.data.name || 'N/A'}`);
   const bankName = d.data.action || d.data.bank || 'Unknown Bank';
 
-  n.append('text')
-    .attr('x', 0).attr('y', 24)
-    .attr('text-anchor', 'middle')
-    .style('font-size', '12px')
-    .style('fill', 'var(--graph-node-text-darker)')
-    .text(`Bank: ${bankName}`);
+  appendWrappedLine(n, 24, 'var(--graph-node-text-darker)', 'Bank: ', bankName, 40);
 }
 
 function renderSummaryLabels(n, d) {
@@ -1675,19 +1695,20 @@ function renderBeneficiaryLabels(n, d) {
     .style("fill", "var(--graph-node-text)")
     .text(`Acc No: ${d.data.name ?? "Acc ?"}`);
 
-  // Bank Name
+  // Bank Name — may wrap to 2 lines; everything below shifts down with it
+  let dy = 0;
   if (d.data.bank) {
-    n.append("text")
-      .attr("x", 0)
-      .attr("y", -10)
-      .attr("text-anchor", "middle")
-      .style("font-size", "12px")
-      .style("fill", "var(--graph-node-text)")
-      .text(`Bank: ${d.data.bank}`);
+    const bankLines = appendWrappedLine(n, -10, 'var(--graph-node-text)', 'Bank: ', d.data.bank, 40);
+    dy = bankLines === 2 ? 15 : 0;
+  }
+  if (dy) {
+    // grow the (already painted) 140px rect so the shifted lines stay inside
+    const h = 140 + dy * 2;
+    n.select('rect').attr('height', h).attr('y', -h / 2);
   }
 
   n.append('text')
-    .attr('x', 0).attr('y', 5)
+    .attr('x', 0).attr('y', 5 + dy)
     .attr('text-anchor', 'middle')
     .style('font-size', '12px')
     .style('fill', 'var(--graph-node-text-darker)')
@@ -1698,7 +1719,7 @@ function renderBeneficiaryLabels(n, d) {
   const branchLabel = cachedBranch || (d.data.ifsc ? 'Loading...' : 'Unknown');
   const branchText = n.append("text")
     .attr("x", 0)
-    .attr("y", 22)
+    .attr("y", 22 + dy)
     .attr("text-anchor", "middle")
     .attr("class", "branch-text")
     .style("font-size", "12px")
@@ -1723,7 +1744,7 @@ function renderBeneficiaryLabels(n, d) {
     n.append("text")
       .attr("class", "amt-text")
       .attr("x", 0)
-      .attr("y", 38)
+      .attr("y", 38 + dy)
       .attr("text-anchor", "middle")
       .style("font-size", "12px")
       .style("fill", "var(--graph-node-text)")
@@ -1736,7 +1757,7 @@ function renderBeneficiaryLabels(n, d) {
     n.append("text")
       .attr("class", "refund-text")
       .attr("x", 0)
-      .attr("y", 54)
+      .attr("y", 54 + dy)
       .attr("text-anchor", "middle")
       .style("font-size", "11px")
       .style("font-weight", "700")
@@ -1771,15 +1792,17 @@ function fitNodeBox(n) {
       }
     });
 
-    // Final fit for branch line if needed
-    const branchSel = n.select('.branch-text');
-    if (!branchSel.empty()) {
-      const w = branchSel.node().getBBox().width;
+    // Final fit: hard-clamp ANY single-line text still wider than the box
+    // (was branch-text only). Multi-tspan (wrapped) texts are skipped —
+    // textLength across tspans breaks their per-line layout.
+    n.selectAll('text').each(function () {
+      if (this.querySelector('tspan')) return;
+      const w = this.getBBox().width;
       const limit = adjustedWidth - padding;
       if (w > limit) {
-        branchSel.attr('lengthAdjust', 'spacingAndGlyphs').attr('textLength', limit);
+        d3.select(this).attr('lengthAdjust', 'spacingAndGlyphs').attr('textLength', limit);
       }
-    }
+    });
   } catch (e) {
     // Fix: SonarCloud javascript:S2486 — sizing is cosmetic; log instead of swallowing
     console.debug('node label sizing skipped:', e);
@@ -2009,7 +2032,9 @@ function drawTree(root) {
     // === Icon placement logic ===
     const spacing = 32;
     const startX = -(spacing * (iconData.length - 1)) / 2;
-    const iconY = boxHeight / 2 + 10;
+    // read back the rect height — a wrapped bank name may have grown the box
+    const rectH = Number(n.select('rect').attr('height')) || boxHeight;
+    const iconY = rectH / 2 + 10;
 
     iconData.forEach((icon, i) => {
       const x = startX + i * spacing;
