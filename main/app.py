@@ -3725,18 +3725,28 @@ def _atm_build_layer_map(ack_no):
             s = str(val).strip()
             return s[:-2] if s.endswith(".0") else s
 
+        def acc_keys(val):
+            # raw, .0-stripped, and digits-only forms — the sheet-side lookup tries the same set
+            s = str(val).strip()
+            keys = {s, normalize_db_acc(val)}
+            digits = re.sub(r"\D", "", s)
+            if digits:
+                keys.add(digits)
+            return keys
+
         # Pass 1 — receive side (authoritative): to_account sits at the txn's own layer.
+        # A NULL layer is skipped so the frontend never renders "None".
         for acc, _fr, lay in txns:
-            if acc:
-                layer_map[normalize_db_acc(acc)] = lay
-                layer_map[str(acc).strip()] = lay  # also keep the original
+            if acc and lay is not None:
+                for k in acc_keys(acc):
+                    layer_map[k] = lay
         # Pass 2 — fallback for accounts only ever seen as senders (e.g. the victim
         # account at layer 0): a layer-L txn's from_account sits at layer L-1.
         for _to, acc, lay in txns:
             if acc:
                 fr_layer = max((lay or 1) - 1, 0)
-                layer_map.setdefault(normalize_db_acc(acc), fr_layer)
-                layer_map.setdefault(str(acc).strip(), fr_layer)
+                for k in acc_keys(acc):
+                    layer_map.setdefault(k, fr_layer)
         logger.info(f"[atm_data] Built layer map for {len(layer_map)} accounts")
     except Exception as e:
         logger.exception(f"[atm_data] Error building layer map: {e}")
@@ -3766,6 +3776,9 @@ def _atm_layer_for(val, layer_map):
             return layer_map[int_val]
     except (ValueError, TypeError):
         pass
+    digits = re.sub(r"\D", "", s_val)
+    if digits and digits in layer_map:
+        return layer_map[digits]
     return ""
 
 

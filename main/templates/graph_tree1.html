@@ -1288,7 +1288,7 @@
         normalized['disputed_amount'] = r['Disputed Amount'] || r['Disputed Amount '];
         normalized['atm_id'] = r['ATM ID'] || r['ATM Id'] || r['ATM ID :'] || r['ATM ID:-'] || r['ATM ID :-'] || r['ATM ID '];
         normalized['atm_location'] = r['Place/Location of ATM'] || r['Place of ATM'] || r['ATM Location'] || r['Place of ATM '] || r['Place/Location of ATM '];
-        normalized['layer'] = r['Layer'] || r['Transaction Layer'] || r['Layer '] || r['layer'];
+        normalized['layer'] = r['Layer'] ?? r['Transaction Layer'] ?? r['Layer '] ?? r['layer'] ?? '';
         return normalized;
       });
 
