@@ -671,6 +671,22 @@
       z-index: 2;
     }
 
+    /* Same pinning for the plain tables (background must sit on the th itself,
+       or scrolled rows show through the pinned header). */
+    #repeated-table thead th {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: #0a2e63;
+    }
+
+    .state-txn-table thead th {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: #f3f4f6;
+    }
+
     .hold-filter-btn {
       background: var(--color-surface);
       border: 1px solid var(--color-border);
@@ -1935,7 +1951,7 @@
           html += '<p>No transaction details available for this state.</p>';
         } else {
           html += `
-            <table style="width:100%; border-collapse:collapse; margin-top:10px;">
+            <table class="state-txn-table" style="width:100%; border-collapse:collapse; margin-top:10px;">
               <thead>
                 <tr style="background:#f3f4f6;">
                   <th style="border:1px solid #e5e7eb; padding:8px; text-align:left; font-weight:600;">Transaction Type</th>

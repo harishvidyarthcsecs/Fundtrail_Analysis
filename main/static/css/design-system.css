@@ -322,6 +322,11 @@ button.stat-card { font: inherit; color: inherit; text-align: left; width: 100%;
    this beats the default left-align above by being more specific. */
 .ds-table thead th.num  { text-align: center; }
 .ds-table thead th.mono { font-family: var(--font-mono); }
+/* On full pages the scroll container is the page itself, so a top:0 sticky
+   header slides UNDER the fixed .topbar (z-index 40) — pin it just below
+   instead. Modals scroll inside .modal-body, where top must stay 0. */
+.main .ds-table thead th { top: var(--topbar-h); }
+.main .modal-body .ds-table thead th { top: 0; }
 .ds-table tbody td {
   padding: var(--space-3) var(--space-4); min-height: 52px;
   border-bottom: 1px solid var(--color-border); vertical-align: middle;
@@ -589,6 +594,9 @@ button.dropzone {
   background: var(--color-surface); border: 1px solid var(--color-border);
   border-radius: var(--radius-md); margin-bottom: var(--space-2);
 }
+/* Same fixed-topbar offset as .ds-table thead th above (page-scroll pages only). */
+.main .filter-bar { top: var(--topbar-h); }
+.main .modal-body .filter-bar { top: 0; }
 .filter-bar-field { display: flex; flex-direction: column; gap: 2px; font-size: var(--text-xs); color: var(--color-text-muted); }
 .filter-bar-field > span { font-weight: var(--font-semibold); }
 .filter-bar input[type="search"],
