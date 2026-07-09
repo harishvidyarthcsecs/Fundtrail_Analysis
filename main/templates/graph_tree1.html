@@ -144,15 +144,30 @@
       color: var(--color-text-primary);
     }
 
+    /* Visible chip-style button (was a bare 📄 emoji nobody recognised as clickable) */
     #kycToggleIcon {
       cursor: pointer;
-      font-size: 18px;
-      padding: 4px;
-      transition: transform 0.2s ease;
+      font-size: 13px;
+      font-weight: 600;
+      font-family: inherit;
+      padding: 4px 10px;
+      border: 1px solid var(--color-border);
+      border-radius: 6px;
+      background: var(--color-surface-alt);
+      color: var(--color-text-primary);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: background 0.15s ease, box-shadow 0.15s ease;
     }
 
     #kycToggleIcon:hover {
-      transform: scale(1.1);
+      background: #dbeafe;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+    }
+
+    [data-theme="dark"] #kycToggleIcon:hover {
+      background: #334155;
     }
 
     #kycDetailsSection {
@@ -961,7 +976,7 @@
       <button id="closeDetails">×</button>
       <h2>
         Transaction Details
-        <span id="kycToggleIcon" title="KYC Details">📄</span>
+        <button type="button" id="kycToggleIcon" title="Show / hide KYC details" aria-controls="kycDetailsSection">📄 KYC</button>
       </h2>
       <div id="detailsContent">
         <!-- Download button will be dynamically added here if needed, but for static, add at end -->
