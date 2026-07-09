@@ -204,11 +204,11 @@ svg#treeSvg {
   z-index: 10;
 }
 
-/* ===== RIGHT PANEL (Transaction Details) ===== */
+/* ===== LEFT PANEL (Transaction Details) ===== */
 #detailsPanel {
   position: fixed;
   top: 80px;
-  right: 20px;
+  left: 20px;
   width: 340px;
   max-height: 420px;
   overflow-y: auto;
@@ -252,11 +252,11 @@ svg#treeSvg {
   text-align: right;
 }
 
-/* ===== LEFT PANEL (ATM / Cheque / Hold Info) ===== */
+/* ===== RIGHT PANEL (ATM / Cheque / Hold Info) ===== */
 #leftPanel {
   position: fixed;
   top: 80px;
-  left: 20px;
+  right: 20px;
   width: 280px;
   max-height: 300px;
   overflow-y: auto;
