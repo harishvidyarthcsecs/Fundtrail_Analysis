@@ -6143,7 +6143,9 @@ def download_logs():
         ts_fmt = "%d %b %Y %H:%M:%S"  # matches the audit_logs page's `ist` filter
         now_ist = to_ist(datetime.now(timezone.utc))
 
-        cell_style = ParagraphStyle("logCell", fontName="Helvetica", fontSize=8, leading=10)
+        # wordWrap="CJK" breaks anywhere, so long unbroken tokens (usernames,
+        # filenames, ACK numbers) wrap inside the fixed column widths.
+        cell_style = ParagraphStyle("logCell", fontName="Helvetica", fontSize=8, leading=10, wordWrap="CJK")
         title_style = ParagraphStyle("logTitle", fontName="Helvetica-Bold", fontSize=16, leading=20)
         sub_style = ParagraphStyle(
             "logSub", fontName="Helvetica", fontSize=9, leading=12, textColor=colors.HexColor("#475569")
@@ -6170,9 +6172,9 @@ def download_logs():
             data.append(
                 [
                     str(i),
-                    to_ist(entry.timestamp).strftime(ts_fmt),
+                    Paragraph(escape(to_ist(entry.timestamp).strftime(ts_fmt)), cell_style),
                     Paragraph(escape(entry.username or ""), cell_style),
-                    entry.role or "",
+                    Paragraph(escape(entry.role or ""), cell_style),
                     Paragraph(escape(entry.action or ""), cell_style),
                     Paragraph(escape(details), cell_style),
                 ]
