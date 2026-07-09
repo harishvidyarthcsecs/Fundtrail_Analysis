@@ -40,7 +40,7 @@
       --graph-layer-2: #c2410c;
       --graph-layer-other: #1f2937;
       --graph-layer-leaf: #059669;
-      --graph-layer-repeated: #e79aff;
+      --graph-layer-repeated: #7c3aed; /* dark violet — near-white node text stays readable */
       --graph-layer-hold-stroke: #f87171;
       --graph-node-text: #f9fafb;
       --graph-node-text-darker: #cbd5e1;
@@ -426,13 +426,27 @@
       flex-shrink: 0;
     }
 
-    /* Force the inline SVG icons to a fixed size (fixes Safari flex collapse to 0x0) */
+    /* Force the inline SVG icons to a fixed size (fixes Safari flex collapse to 0x0).
+       Icons draw with stroke="currentColor" so this color is theme-switchable. */
     .icon-btn svg {
       width: 20px;
       height: 20px;
       flex: 0 0 auto;
       display: block;
       color: #1e3a5f;
+    }
+
+    [data-theme="dark"] .icon-btn svg { color: #cbd5e1; }
+    [data-theme="dark"] .icon-btn:hover { background: #334155; }
+    [data-theme="dark"] .icon-btn.state,
+    [data-theme="dark"] .icon-btn.expand {
+      background: var(--color-surface-alt);
+      color: #cbd5e1;
+    }
+    [data-theme="dark"] .icon-btn.state:hover,
+    [data-theme="dark"] .icon-btn.expand:hover {
+      background: #334155;
+      color: #e2e8f0;
     }
 
     .icon-btn:hover {
@@ -882,17 +896,17 @@
     <div class="user-info" style="display: flex; align-items: center; gap: 12px;">
       <input id="headerSearch" class="search-input" type="text" placeholder="Search account number" aria-label="Search account number" list="accountList">
       <datalist id="accountList"></datalist>
-      <button id="legendToggle" class="icon-btn" title="Show Legend" aria-label="Show Legend"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1e3a5f" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h6a3 3 0 0 1 3 3v13a2.5 2.5 0 0 0-2.5-2.5H2z"/><path d="M22 4h-6a3 3 0 0 0-3 3v13a2.5 2.5 0 0 1 2.5-2.5H22z"/></svg></button>
-      <a id="downloadExcelBtn" class="icon-btn" title="Download Case Excel" aria-label="Download Case Excel" href="{{ url_for('download_case_excel', ack_no=ack_no) }}" style="display: inline-flex !important; align-items: center !important; justify-content: center !important; text-decoration: none !important; color: inherit !important; width: 40px !important; height: 40px !important; border-radius: 50% !important; flex: 0 0 40px !important; box-sizing: border-box !important;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1e3a5f" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></a>
+      <button id="legendToggle" class="icon-btn" title="Show Legend" aria-label="Show Legend"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h6a3 3 0 0 1 3 3v13a2.5 2.5 0 0 0-2.5-2.5H2z"/><path d="M22 4h-6a3 3 0 0 0-3 3v13a2.5 2.5 0 0 1 2.5-2.5H22z"/></svg></button>
+      <a id="downloadExcelBtn" class="icon-btn" title="Download Case Excel" aria-label="Download Case Excel" href="{{ url_for('download_case_excel', ack_no=ack_no) }}" style="display: inline-flex !important; align-items: center !important; justify-content: center !important; text-decoration: none !important; color: inherit !important; width: 40px !important; height: 40px !important; border-radius: 50% !important; flex: 0 0 40px !important; box-sizing: border-box !important;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></a>
       <button id="statewiseSummaryBtn" class="icon-btn state" title="Statewise Summary"
-        aria-label="Statewise Summary"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1e3a5f" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="20" x2="6" y2="14"/><line x1="12" y1="20" x2="12" y2="8"/><line x1="18" y1="20" x2="18" y2="4"/></svg></button>
+        aria-label="Statewise Summary"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="20" x2="6" y2="14"/><line x1="12" y1="20" x2="12" y2="8"/><line x1="18" y1="20" x2="18" y2="4"/></svg></button>
       <button id="expandAllBtn" class="icon-btn expand" title="Expand All Nodes"
-        aria-label="Expand All Nodes"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1e3a5f" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg></button>
-      <button id="putOnHoldBtn" class="icon-btn" title="Put on Hold" aria-label="Put on Hold"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1e3a5f" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></button>
-      <button id="repeatAccountsBtn" class="icon-btn" title="Find Repeated Accounts" aria-label="Find Repeated Accounts"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1e3a5f" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></button>
-      <button id="atmWithdrawalBtn" class="icon-btn" title="ATM Withdrawal" aria-label="ATM Withdrawal"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1e3a5f" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/><path d="M6 15h2"/></svg></button>
+        aria-label="Expand All Nodes"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg></button>
+      <button id="putOnHoldBtn" class="icon-btn" title="Put on Hold" aria-label="Put on Hold"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></button>
+      <button id="repeatAccountsBtn" class="icon-btn" title="Find Repeated Accounts" aria-label="Find Repeated Accounts"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></button>
+      <button id="atmWithdrawalBtn" class="icon-btn" title="ATM Withdrawal" aria-label="ATM Withdrawal"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/><path d="M6 15h2"/></svg></button>
       <button id="layer1LettersBtn" class="icon-btn" title="Generate Layer 1 Letters (Per Bank)"
-        aria-label="Generate Layer 1 Letters (Per Bank)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1e3a5f" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="21" x2="21" y2="21"/><line x1="3" y1="10" x2="21" y2="10"/><polyline points="5 6 12 3 19 6"/><line x1="4" y1="10" x2="4" y2="21"/><line x1="20" y1="10" x2="20" y2="21"/><line x1="8" y1="14" x2="8" y2="17"/><line x1="12" y1="14" x2="12" y2="17"/><line x1="16" y1="14" x2="16" y2="17"/></svg></button>
+        aria-label="Generate Layer 1 Letters (Per Bank)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="21" x2="21" y2="21"/><line x1="3" y1="10" x2="21" y2="10"/><polyline points="5 6 12 3 19 6"/><line x1="4" y1="10" x2="4" y2="21"/><line x1="20" y1="10" x2="20" y2="21"/><line x1="8" y1="14" x2="8" y2="17"/><line x1="12" y1="14" x2="12" y2="17"/><line x1="16" y1="14" x2="16" y2="17"/></svg></button>
       <!-- Dashboard Button -->
       <a href="{{ url_for('admin_dashboard') if session.get('role') == 'Admin' else url_for('index') }}" class="nav-button dashboard-btn" title="Go to Dashboard" style="
         display: inline-flex;

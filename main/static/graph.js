@@ -1577,7 +1577,7 @@ function paintNodeRect(n, boxWidth, boxHeight) {
       // Mule/intermediary accounts that recur in the trail are marked purple so
       // the IO can spot reuse at a glance (see computeRepeatedAccounts).
       const acct = d.data?.name ? String(d.data.name).trim() : '';
-      if (acct && repeatedAccounts.has(acct)) return '#e79aff';
+      if (acct && repeatedAccounts.has(acct)) return 'var(--graph-layer-repeated)';
       const isLeafNode = !d.children && !d._children;
       if (isLeafNode && !d.burst) return 'var(--graph-layer-leaf)';
       if (d.data.layer === 1) return 'var(--graph-layer-1)';
