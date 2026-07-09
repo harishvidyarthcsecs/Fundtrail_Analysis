@@ -12,6 +12,7 @@
 //     amountKey: 'amount',                     // default 'amount'
 //     customRange: { key: 'count', label: 'Cases (min/max)' },
 //     sortable: true,                          // click-to-sort on data-key headers
+//     dateKeys: ['withdrawal_date'],           // keys sorted as dates, not numbers/text
 //     countLabel: 'Showing {x} of {y} entries'
 //   });
 //
@@ -47,6 +48,25 @@ function initFilterBar(tableId, config) {
     const n = Number.parseFloat(raw);
     return Number.isNaN(n) ? null : n;
   };
+  // Loose date parser for cfg.dateKeys columns: "01 June 2024 12:30[:45]",
+  // "01/06/2024", "01-06-2024" (day first), "2024-06-01". Returns ms or null.
+  const FB_MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+  const parseDateLoose = (s) => {
+    s = String(s || '').trim();
+    if (!s) return null;
+    const time = '(?:[\\sT,]+(\\d{1,2}):(\\d{2})(?::(\\d{2}))?)?';
+    let m = new RegExp('^(\\d{1,2})[\\s.-]+([A-Za-z]+)[\\s,.-]+(\\d{4})' + time).exec(s);
+    if (m) {
+      const mon = FB_MONTHS[m[2].slice(0, 3).toLowerCase()];
+      if (mon != null) return new Date(+m[3], mon, +m[1], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)).getTime();
+    }
+    m = new RegExp('^(\\d{1,2})[/.-](\\d{1,2})[/.-](\\d{4})' + time).exec(s);
+    if (m) return new Date(+m[3], +m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)).getTime();
+    m = new RegExp('^(\\d{4})-(\\d{1,2})-(\\d{1,2})' + time).exec(s);
+    if (m) return new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)).getTime();
+    return null;
+  };
+  const cellDate = (tr, key) => parseDateLoose(cellText(tr, key));
   const rows = () => Array.prototype.slice.call(tbody.rows);
 
   // Replace any bar from a previous call (re-init after fetch).
@@ -220,7 +240,14 @@ function initFilterBar(tableId, config) {
           state.sortDir = 'asc';
         }
         const dir = state.sortDir === 'asc' ? 1 : -1;
+        const isDateKey = Array.isArray(cfg.dateKeys) && cfg.dateKeys.includes(k);
         const sorted = rows().sort((a, b) => {
+          if (isDateKey) {
+            const da = cellDate(a, k), db = cellDate(b, k);
+            if (da != null && db != null) return (da - db) * dir;
+            if (da != null) return -1; // parsable dates first, regardless of direction
+            if (db != null) return 1;
+          }
           const na = cellNum(a, k), nb = cellNum(b, k);
           if (na != null && nb != null) return (na - nb) * dir;
           return cellText(a, k).localeCompare(cellText(b, k), undefined, { numeric: true }) * dir;
