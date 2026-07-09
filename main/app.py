@@ -6991,7 +6991,7 @@ def my_analytics():
 #  Enterprise feature routes
 # ═════════════════════════════════════════════════════════════════
 
-APP_VERSION = "2.0.0"
+APP_VERSION = "3.0.0"
 
 
 def _accessible_ack_nos():
