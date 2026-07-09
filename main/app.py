@@ -6562,11 +6562,34 @@ class _FundtrailPdf:
             ip = re.sub(r"(\d)(?=(\d\d)+$)", r"\1,", ip[:-3]) + "," + ip[-3:]
         return ("-" if neg else "") + "Rs. " + ip + "." + dec
 
+    def _break_long_word(self, word, font, size, maxw):
+        # An unbroken token (account no, IFSC, txn id) wider than the column
+        # would overflow the card — drawString never clips. Split by characters.
+        chunks = []
+        cur = ""
+        for ch in word:
+            if cur and self.c.stringWidth(cur + ch, font, size) > maxw:
+                chunks.append(cur)
+                cur = ch
+            else:
+                cur += ch
+        if cur:
+            chunks.append(cur)
+        return chunks or [""]
+
     def wrap(self, text, font, size, maxw):
         out = []
         for raw in str(text).split("\n"):
             cur = ""
             for w in raw.split(" "):
+                if w and self.c.stringWidth(w, font, size) > maxw:
+                    if cur:
+                        out.append(cur)
+                        cur = ""
+                    pieces = self._break_long_word(w, font, size, maxw)
+                    out.extend(pieces[:-1])
+                    cur = pieces[-1]
+                    continue
                 t = (cur + " " + w).strip()
                 if not cur or self.c.stringWidth(t, font, size) <= maxw:
                     cur = t
