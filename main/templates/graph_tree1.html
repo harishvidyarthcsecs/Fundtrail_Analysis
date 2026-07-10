@@ -170,6 +170,49 @@
       background: #334155;
     }
 
+    /* Legend panel: scrolls within the viewport, animated open/close, theme-aware */
+    .legend-box {
+      position: fixed;
+      top: 100px;
+      right: 30px;
+      background: var(--color-surface, #f9fafb);
+      padding: 24px 28px;
+      border-radius: 12px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
+      max-width: 380px;
+      max-height: calc(100vh - 130px);
+      overflow-y: auto;
+      font-family: 'Segoe UI', Roboto, sans-serif;
+      font-size: 14.5px;
+      color: var(--color-text-primary, #111827);
+      z-index: 9999;
+      border-left: 5px solid #3b82f6;
+      line-height: 1.9;
+      opacity: 0;
+      transform: translateY(-8px);
+      visibility: hidden;
+      transition: opacity 0.2s ease, transform 0.2s ease, visibility 0.2s;
+    }
+
+    .legend-box.open {
+      opacity: 1;
+      transform: none;
+      visibility: visible;
+    }
+
+    .legend-section-label {
+      margin: 0 0 10px 0;
+      font-weight: 600;
+      color: var(--color-text-secondary, #374151);
+      text-transform: uppercase;
+      letter-spacing: .04em;
+      font-size: 12px;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .legend-box { transition: none; }
+    }
+
     #kycDetailsSection {
       margin-top: 20px;
       padding-top: 20px;
@@ -1396,14 +1439,12 @@
       document.getElementById("summaryPanel").style.display = "none";
     };
 
-    // Legend toggle icon
+    // Legend toggle icon — class toggle drives the fade/slide transition
     const legendToggle = document.getElementById("legendToggle");
     if (legendToggle) {
       legendToggle.onclick = () => {
         const legend = document.querySelector(".legend-box");
-        if (legend) {
-          legend.style.display = legend.style.display === "block" ? "none" : "block";
-        }
+        if (legend) legend.classList.toggle("open");
         showIconName("Legend");
       };
     }
@@ -1414,9 +1455,7 @@
       if (closeLegendBtn) {
         closeLegendBtn.onclick = () => {
           const legend = document.querySelector(".legend-box");
-          if (legend) {
-            legend.style.display = "none";
-          }
+          if (legend) legend.classList.remove("open");
         };
       }
     });
@@ -2078,24 +2117,8 @@
   <script src="{{ url_for('static', filename='js/graph-helpers.js') }}?v=4.0"></script>
   <script src="{{ url_for('static', filename='js/filter-bar.js') }}?v=1.1"></script>
   <script src="{{ url_for('static', filename='graph.js') }}?v=5.2"></script>
-  <!-- 🌟 Enhanced PROFESSIONAL LEGEND PANEL -->
-  <div class="legend-box" style="
-    display: none;
-    position: fixed;
-    top: 100px;
-    right: 30px;
-    background: #f9fafb;
-    padding: 24px 28px;
-    border-radius: 12px;
-    box-shadow: 0 8px 24px rgba(0,0,0,0.15);
-    max-width: 380px;
-    font-family: 'Segoe UI', Roboto, sans-serif;
-    font-size: 14.5px;
-    color: #111827;
-    z-index: 9999;
-    border-left: 5px solid #3b82f6;
-    line-height: 1.9;
-">
+  <!-- 🌟 Enhanced PROFESSIONAL LEGEND PANEL (styles in .legend-box rules in <style>) -->
+  <div class="legend-box">
 
     <!-- Header with close button -->
     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
@@ -2107,7 +2130,7 @@
     </div>
 
     <!-- Section: Node markers -->
-    <p style="margin: 0 0 10px 0; font-weight: 600; color: #374151; text-transform: uppercase; letter-spacing: .04em; font-size: 12px;">Node markers</p>
+    <p class="legend-section-label">Node markers</p>
     <ul style="padding-left: 20px; margin: 0;">
       <li style="margin-bottom: 10px;"><strong>🔁 Repeater:</strong> Multiple transactions between the same two accounts.</li>
       <li style="margin-bottom: 10px;"><strong>🏧 ATM:</strong> Funds withdrawn from this account via ATM.</li>
@@ -2118,10 +2141,10 @@
     </ul>
 
     <!-- Dashed Divider -->
-    <hr style="margin: 16px 0; border: none; border-top: 1px dashed #d1d5db;">
+    <hr style="margin: 16px 0; border: none; border-top: 1px dashed var(--color-border, #d1d5db);">
 
     <!-- Section: Interactions -->
-    <p style="margin: 0 0 10px 0; font-weight: 600; color: #374151; text-transform: uppercase; letter-spacing: .04em; font-size: 12px;">Interactions</p>
+    <p class="legend-section-label">Interactions</p>
     <ul style="padding-left: 20px; margin: 0;">
       <li style="margin-bottom: 8px;"><strong>Single click:</strong> Expand or collapse the account's onward transfers.</li>
       <li style="margin-bottom: 8px;"><strong>Double click:</strong> Open the account's full KYC &amp; transaction details.</li>
