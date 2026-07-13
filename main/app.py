@@ -5599,6 +5599,21 @@ def _purge_orphaned_cases():
     return len(orphan_acks)
 
 
+def _purge_empty_uploads():
+    """Delete UploadedFile rows that no longer have ANY Transaction (e.g. after a
+    delete-by-ACK emptied them). Keeps file-derived analytics (file count, per-file
+    rows, active officers) in step with the cases that actually remain."""
+    removed = 0
+    for f in (
+        UploadedFile.query.outerjoin(Transaction, Transaction.upload_id == UploadedFile.id)
+        .filter(Transaction.id.is_(None))
+        .all()
+    ):
+        db.session.delete(f)
+        removed += 1
+    return removed
+
+
 # Fix: SonarCloud python:S3776 — per-ACK duplicate removal extracted from _dedupe_uploads
 def _upload_recency_key(f):
     t = f.upload_time
@@ -5940,8 +5955,14 @@ def _analytics_kpis():
         .scalar()
         or 0
     )
+    # Guard (same as _my_analytics_impl / officer_stats): only count uploads that
+    # still have transactions, so deletes are reflected even if hygiene lagged.
+    _live_uploads = db.session.query(Transaction.upload_id).distinct()
     return {
-        "total_files": db.session.query(func.count(func.distinct(UploadedFile.filename))).scalar() or 0,
+        "total_files": db.session.query(func.count(func.distinct(UploadedFile.filename)))
+        .filter(UploadedFile.id.in_(_live_uploads))
+        .scalar()
+        or 0,
         "total_txns": db.session.query(func.count(Transaction.id)).scalar() or 0,
         "total_amount": float(db.session.query(func.sum(Transaction.amount)).scalar() or 0),
         "disputed_amt": float(db.session.query(func.sum(Transaction.disputed_amount)).scalar() or 0),
@@ -5951,7 +5972,10 @@ def _analytics_kpis():
         "unique_banks": db.session.query(func.count(func.distinct(Transaction.bank_name))).scalar() or 0,
         "unique_states": unique_states,
         "max_layer": db.session.query(func.max(Transaction.layer)).scalar() or 0,
-        "active_officers": db.session.query(func.count(func.distinct(UploadedFile.uploader))).scalar() or 0,
+        "active_officers": db.session.query(func.count(func.distinct(UploadedFile.uploader)))
+        .filter(UploadedFile.id.in_(_live_uploads))
+        .scalar()
+        or 0,
         "atm_count": db.session.query(func.count(Transaction.id)).filter(Transaction.atm_id.isnot(None)).scalar() or 0,
         "cheque_count": db.session.query(func.count(Transaction.id)).filter(Transaction.cheque_no.isnot(None)).scalar() or 0,
     }
@@ -5960,7 +5984,13 @@ def _analytics_kpis():
 def _analytics_file_rows():
     # Two grouped queries instead of loading every Transaction object per file
     # (the old N+1 loop materialised the whole table and froze the exe).
-    files = UploadedFile.query.options(defer(UploadedFile.data)).order_by(UploadedFile.upload_time.desc()).all()
+    # Emptied uploads (all txns deleted) are excluded — same guard as _my_analytics_impl.
+    files = (
+        UploadedFile.query.options(defer(UploadedFile.data))
+        .filter(UploadedFile.id.in_(db.session.query(Transaction.upload_id).distinct()))
+        .order_by(UploadedFile.upload_time.desc())
+        .all()
+    )
     _file_agg = {
         uid: (int(cnt or 0), int(acks or 0), float(amt or 0), float(damt or 0))
         for uid, cnt, acks, amt, damt in db.session.query(
@@ -6253,6 +6283,10 @@ def delete_complaint(complaint_id):
     # Delete the case's transactions too (previously orphaned), matching delete_by_ack.
     Transaction.query.filter_by(ack_no=ack_no).delete(synchronize_session="fetch")
     db.session.delete(complaint)
+    # Same hygiene as delete_by_ack: analytics must reflect only remaining cases.
+    db.session.flush()
+    _purge_orphaned_cases()
+    _purge_empty_uploads()
     db.session.commit()
     logger.info(f"User {current_user.username} deleted complaint {complaint_id} (ack {ack_no})")
     log_usage("delete_complaint", ack_no=ack_no)
@@ -6285,6 +6319,11 @@ def delete_by_ack():
         # Also delete from Complaint table if it exists there
         complaint_deleted = Complaint.query.filter_by(ack_no=ack_no).delete()
 
+        # Analytics stay live-accurate: drop now-empty uploads and orphaned
+        # POH/MRM/Complaint rows this ACK leaves behind (mirrors delete_upload).
+        db.session.flush()
+        _purge_orphaned_cases()
+        _purge_empty_uploads()
         db.session.commit()
 
         if deleted_count > 0 or complaint_deleted > 0:
