@@ -322,11 +322,9 @@ button.stat-card { font: inherit; color: inherit; text-align: left; width: 100%;
    this beats the default left-align above by being more specific. */
 .ds-table thead th.num  { text-align: center; }
 .ds-table thead th.mono { font-family: var(--font-mono); }
-/* On full pages the scroll container is the page itself, so a top:0 sticky
-   header slides UNDER the fixed .topbar (z-index 40) — pin it just below
-   instead. Modals scroll inside .modal-body, where top must stay 0. */
-.main .ds-table thead th { top: var(--topbar-h); }
-.main .modal-body .ds-table thead th { top: 0; }
+/* NOTE: the thead's sticky container is .table-wrap (overflow:auto), NOT the
+   page — any top offset here permanently shoves the header down inside the
+   card (seen as a displaced header with rows peeking above it). Keep top:0. */
 .ds-table tbody td {
   padding: var(--space-3) var(--space-4); min-height: 52px;
   border-bottom: 1px solid var(--color-border); vertical-align: middle;
