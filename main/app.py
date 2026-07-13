@@ -2758,18 +2758,20 @@ def _ux_dedup_response(acknos_in_excel, filename):
 
 def _ux_read_helper_sheets(xls, excel_engine):
     """Read + sanitize + column-normalize the ATM / cheque / hold sheets."""
+    # dtype=str: numeric-looking account columns must NOT be inferred as float —
+    # that drops leading zeros and appends a spurious ".0" (breaks all account joins).
     atm_df = (
-        pd.read_excel(xls, sheet_name=TXN_WITHDRAWAL_ATM, engine=excel_engine)
+        pd.read_excel(xls, sheet_name=TXN_WITHDRAWAL_ATM, engine=excel_engine, dtype=str)
         if TXN_WITHDRAWAL_ATM in xls.sheet_names
         else pd.DataFrame()
     )
     chq_df = (
-        pd.read_excel(xls, sheet_name="Cash Withdrawal through Cheque", engine=excel_engine)
+        pd.read_excel(xls, sheet_name="Cash Withdrawal through Cheque", engine=excel_engine, dtype=str)
         if "Cash Withdrawal through Cheque" in xls.sheet_names
         else pd.DataFrame()
     )
     hold_df = (
-        pd.read_excel(xls, sheet_name="Transaction put on hold", engine=excel_engine)
+        pd.read_excel(xls, sheet_name="Transaction put on hold", engine=excel_engine, dtype=str)
         if "Transaction put on hold" in xls.sheet_names
         else pd.DataFrame()
     )
@@ -3080,7 +3082,9 @@ def upload_excel():
 
         sheet_name = _ux_resolve_sheet(xls, excel_engine)
 
-        tx_df = pd.read_excel(xls, sheet_name=sheet_name, engine=excel_engine)
+        # dtype=str: keep account numbers verbatim (leading zeros!); numeric fields
+        # (amount/layer) are parsed downstream via float()/pd.to_numeric anyway.
+        tx_df = pd.read_excel(xls, sheet_name=sheet_name, engine=excel_engine, dtype=str)
 
         # Check row count
         if len(tx_df) > MAX_ROWS:
@@ -3710,6 +3714,25 @@ def _atm_normalize_columns(cols):
     ]
 
 
+def _acc_variants(val):
+    """All comparable string forms of an account cell: raw, '.0'-stripped,
+    digits-only (of the stripped form — digits of '…473.0' must not become
+    '…4730'), and each of those with leading zeros removed. Historic rows went
+    through a float read that dropped leading zeros / appended '.0'; new reads
+    are dtype=str, so both generations have to meet on at least one variant."""
+    s = str(val).strip()
+    stripped = s[:-2] if s.endswith(".0") else s
+    forms = {s, stripped}
+    digits = re.sub(r"\D", "", stripped)
+    if digits:
+        forms.add(digits)
+    for f in list(forms):
+        nz = f.lstrip("0")
+        if nz:
+            forms.add(nz)
+    return forms
+
+
 def _atm_build_layer_map(ack_no):
     """Map ATM account (normalized + raw) -> transaction layer for this ack_no."""
     layer_map = {}
@@ -3721,31 +3744,20 @@ def _atm_build_layer_map(ack_no):
             .all()
         )
 
-        def normalize_db_acc(val):
-            s = str(val).strip()
-            return s[:-2] if s.endswith(".0") else s
-
-        def acc_keys(val):
-            # raw, .0-stripped, and digits-only forms — the sheet-side lookup tries the same set
-            s = str(val).strip()
-            keys = {s, normalize_db_acc(val)}
-            digits = re.sub(r"\D", "", s)
-            if digits:
-                keys.add(digits)
-            return keys
-
+        # Keys are _acc_variants (raw / .0-stripped / digits / zero-stripped) so old
+        # rows where a float read dropped a leading zero still meet intact cells.
         # Pass 1 — receive side (authoritative): to_account sits at the txn's own layer.
         # A NULL layer is skipped so the frontend never renders "None".
         for acc, _fr, lay in txns:
             if acc and lay is not None:
-                for k in acc_keys(acc):
+                for k in _acc_variants(acc):
                     layer_map[k] = lay
         # Pass 2 — fallback for accounts only ever seen as senders (e.g. the victim
         # account at layer 0): a layer-L txn's from_account sits at layer L-1.
         for _to, acc, lay in txns:
             if acc:
                 fr_layer = max((lay or 1) - 1, 0)
-                for k in acc_keys(acc):
+                for k in _acc_variants(acc):
                     layer_map.setdefault(k, fr_layer)
         logger.info(f"[atm_data] Built layer map for {len(layer_map)} accounts")
     except Exception as e:
@@ -3762,23 +3774,20 @@ def _atm_find_acc_col(df):
 
 
 def _atm_layer_for(val, layer_map):
-    """Resolve an ATM account cell to its layer, tolerating float/sci-notation forms."""
+    """Resolve an ATM account cell to its layer, tolerating float/sci-notation
+    forms and leading-zero loss on either side (see _acc_variants)."""
     if pd.isna(val) or val == "":
         return ""
+    for form in _acc_variants(val):
+        if form in layer_map:
+            return layer_map[form]
     s_val = str(val).strip()
-    if s_val in layer_map:
-        return layer_map[s_val]
-    if s_val.endswith(".0") and s_val[:-2] in layer_map:
-        return layer_map[s_val[:-2]]
     try:
-        int_val = str(int(float(s_val)))
+        int_val = str(int(float(s_val)))  # sci-notation cells, e.g. '7.1E+13'
         if int_val in layer_map:
             return layer_map[int_val]
     except (ValueError, TypeError):
         pass
-    digits = re.sub(r"\D", "", s_val)
-    if digits and digits in layer_map:
-        return layer_map[digits]
     return ""
 
 
@@ -3815,7 +3824,8 @@ def atm_data(ack_no):
         if not sheet_name:
             return jsonify({"atm": []})
 
-        df = pd.read_excel(xls, sheet_name=sheet_name, engine=excel_engine)
+        # dtype=str: account cells must keep leading zeros to match Transaction rows
+        df = pd.read_excel(xls, sheet_name=sheet_name, engine=excel_engine, dtype=str)
         df = _atm_add_ack_str(df)
         df = df.fillna("")
         df.columns = _atm_normalize_columns(df.columns)
