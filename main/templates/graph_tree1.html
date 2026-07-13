@@ -347,7 +347,8 @@
       box-shadow: 0 0 20px rgba(0, 0, 0, 0.25);
       border: 1px solid var(--color-border);
       border-radius: 12px;
-      padding: 20px 24px;
+      /* no padding-top: sticky table headers must pin flush with the scrollport */
+      padding: 0 24px 20px;
       z-index: 10;
       display: none;
       font-family: 'Segoe UI', sans-serif;
@@ -357,7 +358,7 @@
     }
 
     #summaryPanel h2 {
-      margin-top: 0;
+      margin-top: 20px;
       font-size: 18px;
       font-weight: 700;
       border-bottom: 1px solid var(--color-border);
@@ -1077,8 +1078,10 @@
             <button id="closeRepeatModal" class="hold-modal-close" aria-label="Close">×</button>
           </div>
         </div>
-        <div style="padding:16px 20px;overflow:auto;">
-          <p style="margin:0 0 12px 0;color:#475569;font-size:13px;">
+        {# no padding-top on the scroll box: sticky thead pins at top:0 of the
+           scrollport, and any top padding is an uncovered band rows scroll into #}
+        <div style="padding:0 20px 16px;overflow:auto;">
+          <p style="margin:16px 0 12px 0;color:#475569;font-size:13px;">
             Accounts appearing in <b>more than one place</b> of the trail (possible mule reuse).
             Click <b>Locate</b> to expand to an account and highlight it.
           </p>
