@@ -40,10 +40,15 @@
         <td class="num">₹{{ '{:,.2f}'.format(a.total_amount) }}</td>
         <td class="truncate">{{ a.bank or '—' }}</td>
         <td>
-          {% for ack in a.ack_nos[:4] %}
-          <a class="badge badge-open" href="{{ url_for('graph_tree1', ack_no=ack) }}">{{ ack }}</a>
+          {% for ack in a.ack_nos %}
+          <a class="badge badge-open{% if loop.index > 4 %} ack-extra{% endif %}"
+             {% if loop.index > 4 %}hidden{% endif %}
+             href="{{ url_for('graph_tree1', ack_no=ack) }}">{{ ack }}</a>
           {% endfor %}
-          {% if a.ack_nos|length > 4 %}<span class="badge badge-neutral">+{{ a.ack_nos|length - 4 }}</span>{% endif %}
+          {% if a.ack_nos|length > 4 %}
+          <button type="button" class="badge badge-neutral ack-more" data-more="+{{ a.ack_nos|length - 4 }}"
+                  title="Show all {{ a.ack_nos|length }} cases">+{{ a.ack_nos|length - 4 }}</button>
+          {% endif %}
         </td>
       </tr>
       {% endfor %}
@@ -59,4 +64,16 @@
   </div>
 </div>
 {% endif %}
+
+<script nonce="{{ csp_nonce }}">
+  // "+N" chip toggles the hidden ack badges in its own cell.
+  document.querySelectorAll('.ack-more').forEach(btn => {
+    btn.style.cursor = 'pointer';
+    btn.addEventListener('click', () => {
+      const expanded = btn.textContent.trim() === 'show less';
+      btn.closest('td').querySelectorAll('.ack-extra').forEach(a => { a.hidden = expanded; });
+      btn.textContent = expanded ? btn.dataset.more : 'show less';
+    });
+  });
+</script>
 {% endblock %}
