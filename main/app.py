@@ -2678,7 +2678,12 @@ def _purge_for_replace(acks, filename):
     Returns False (no delete) if any conflicting ACK belongs to another group."""
     for _a in acks:
         _c = Complaint.query.filter_by(ack_no=_a).first()
-        if _c and not is_superadmin() and _c.owner_admin_id not in (None, current_user.id):
+        # Authorize via the same scoping as every other case screen (_cases_q):
+        # admins may replace their own team's (or legacy un-owned) cases, and
+        # officers may replace cases they uploaded or were assigned. Comparing
+        # owner_admin_id to current_user.id here 403'd every officer replace —
+        # owner_admin_id holds the team admin's id, never the officer's.
+        if _c and not is_superadmin() and _cases_q().filter(Complaint.ack_no == _a).first() is None:
             return False
     existing = Transaction.query.filter(Transaction.ack_no.in_(acks)).all()
     tx_ids = [t.txn_id for t in existing if t.txn_id]
