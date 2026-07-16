@@ -52,11 +52,9 @@ echo.
 if exist "dist\FundTrail\FundTrail.exe" (
     echo ============================================================
     echo  Done.  Your app is:  dist\FundTrail\FundTrail.exe
-    echo  Double-click it to run (keep it inside its folder).
+    echo  Double-click it to run - keep it inside its folder.
     echo  Runtime data is stored in %%LOCALAPPDATA%%\FundTrail
     echo  and persists across rebuilds and installer upgrades.
-    echo.
-    echo  Creating Windows installer...
     echo ============================================================
 
     REM Fix: exe "Not Responding" on machines without the WebView2 runtime — fetch
@@ -69,35 +67,18 @@ if exist "dist\FundTrail\FundTrail.exe" (
         powershell -NoProfile -Command "try { Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile 'installer_assets\MicrosoftEdgeWebView2Setup.exe' } catch { exit 1 }" || echo WARNING: WebView2 bootstrapper download failed - the installer will skip the runtime check.
     )
 
-    REM Use !ProgramFiles(x86)! (delayed expansion), NOT %ProgramFiles(x86)%: the
-    REM literal ")" in "(x86)" closes this parenthesised if-block at parse time and
-    REM causes ". was unexpected at this time".
-    set "ISCC="
-    for %%I in (ISCC.exe) do set "ISCC=%%~$PATH:I"
-    if not defined ISCC if exist "!ProgramFiles(x86)!\Inno Setup 6\ISCC.exe" set "ISCC=!ProgramFiles(x86)!\Inno Setup 6\ISCC.exe"
-    if not defined ISCC if exist "!ProgramFiles!\Inno Setup 6\ISCC.exe" set "ISCC=!ProgramFiles!\Inno Setup 6\ISCC.exe"
-
-    if not defined ISCC (
-        echo Inno Setup compiler not found. Trying to install it with winget...
-        winget install --id JRSoftware.InnoSetup -e --silent
-        if exist "!ProgramFiles(x86)!\Inno Setup 6\ISCC.exe" set "ISCC=!ProgramFiles(x86)!\Inno Setup 6\ISCC.exe"
-        if not defined ISCC if exist "!ProgramFiles!\Inno Setup 6\ISCC.exe" set "ISCC=!ProgramFiles!\Inno Setup 6\ISCC.exe"
-    )
-
-    if defined ISCC (
-        "!ISCC!" FundTrail.iss
-        if exist "dist\FundTrail_Setup.exe" (
-            echo.
-            echo ============================================================
-            echo  Installer ready: dist\FundTrail_Setup.exe
-            echo  Install this on the target Windows machine.
-            echo ============================================================
-        ) else (
-            echo Installer build did not produce dist\FundTrail_Setup.exe.
-        )
+    REM The installer is compiled MANUALLY from FundTrail.iss - this script only
+    REM verifies the pieces are in place. No ISCC / winget auto-compile here.
+    if exist "FundTrail.iss" (
+        echo.
+        echo ============================================================
+        echo  NEXT STEP - build the shippable installer yourself:
+        echo    open FundTrail.iss in Inno Setup and press F9,
+        echo    or right-click FundTrail.iss and choose Compile.
+        echo  Output will be:  dist\FundTrail_Setup.exe
+        echo ============================================================
     ) else (
-        echo Could not find or auto-install Inno Setup.
-        echo Install Inno Setup manually, then compile FundTrail.iss.
+        echo ERROR: FundTrail.iss is missing from this folder - pull the latest code first.
     )
 ) else (
     echo [%date% %time%] Build did NOT produce dist\FundTrail\FundTrail.exe -- scroll up for the error.
