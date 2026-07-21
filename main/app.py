@@ -444,7 +444,21 @@ def _default_data_dir():
 
 
 secure_base = os.environ.get("FUNDTRAIL_DATA_DIR") or _default_data_dir()
-os.makedirs(secure_base, exist_ok=True)
+try:
+    # exist_ok=True still raises FileExistsError when something that is NOT a
+    # directory occupies the path (stray file, broken junction, an antivirus-
+    # virtualized entry). Turn the bare OS error into a message that names the
+    # path and the fix, instead of an unexplained [WinError 183] traceback.
+    os.makedirs(secure_base, exist_ok=True)
+except OSError as _exc:
+    raise RuntimeError(
+        f"FundTrail could not create its data folder: {secure_base}\n"
+        "Something that is not a folder already exists at that path, or the "
+        "folder is not writable / is blocked by antivirus.\n"
+        "Fixes: (1) allow FundTrail in your antivirus; (2) rename that entry to "
+        "'FundTrail.old'; (3) set FUNDTRAIL_DATA_DIR to another folder.\n"
+        f"Original error: {_exc}"
+    ) from _exc
 
 # One-time migration: copy an existing legacy repo-local data/ into the stable dir so
 # pre-existing installs keep their database and login (only when not overridden).
@@ -3560,7 +3574,9 @@ def _graph_child_dict(t, from_to_map, from_layer_map):
         "amt": str(t.amount),
         "disputed": str(t.disputed_amount),
         "action": t.action_taken,
-        "state": t.state if t.state and t.state != "Unknown" else (t.ifsc_code or "Unknown State"),
+        # .upper(): ingest stores 'UNKNOWN', so an exact 'Unknown' test let the raw
+        # placeholder through to the graph instead of falling back to the IFSC.
+        "state": t.state if t.state and t.state.upper() != "UNKNOWN" else (t.ifsc_code or "Unknown State"),
         "atm_info": {
             "atm_id": t.atm_id,
             "amount": t.atm_withdraw_amount,
@@ -3909,7 +3925,9 @@ def _resolve_unknown_states(ack_no):
     state is still unknown. It normalises state via STATE_NORMALISE and also fills city."""
     transactions_unknown = Transaction.query.filter(
         Transaction.ack_no == ack_no,
-        (Transaction.state.is_(None) | (Transaction.state == "Unknown") | (Transaction.city.is_(None))),
+        # func.upper(...): ingest writes 'UNKNOWN', so an exact 'Unknown' match
+        # never selected the rows this repair exists to fix.
+        (Transaction.state.is_(None) | (func.upper(Transaction.state) == "UNKNOWN") | (Transaction.city.is_(None))),
         Transaction.ifsc_code.isnot(None),
     ).all()
     if not transactions_unknown:
@@ -3934,6 +3952,35 @@ def _resolve_unknown_states(ack_no):
         t.state = normalise_state(raw_state if raw_state else _st)
         t.city = normalise_city(_ct)
     db.session.commit()
+
+
+def _backfill_states_locally(ack_no):
+    """Cheap, offline, always-safe repair for rows still stored as 'UNKNOWN'.
+
+    _resolve_unknown_states above is gated because it calls the network per IFSC —
+    unusable in the offline exe. This pass only does dict lookups against the
+    bundled IFSC table (which now also labels virtual UPI / merchant codes), so it
+    can run on every request. Rows that stay unresolved are left untouched.
+    Returns the number of rows updated."""
+    from ifsc_utils import get_state_city as _gsc
+
+    rows = Transaction.query.filter(
+        Transaction.ack_no == ack_no,
+        (Transaction.state.is_(None) | (func.upper(Transaction.state) == "UNKNOWN")),
+        Transaction.ifsc_code.isnot(None),
+        Transaction.ifsc_code != "",
+    ).all()
+    updated = 0
+    for t in rows:
+        state, city = _gsc(t.ifsc_code)
+        if state == "Unknown":
+            continue
+        t.state = normalise_state(state)
+        t.city = normalise_city(city)
+        updated += 1
+    if updated:
+        db.session.commit()
+    return updated
 
 
 def _statewise_rows(state_summaries):
@@ -3989,15 +4036,28 @@ def _group_by_region(summaries):
 def statewise_summary(ack_no):
     check_case_access(ack_no)
     try:
+        # func.upper(...): ingest stores 'UNKNOWN' but this filter used to compare
+        # against 'Unknown'. SQLite != is case-sensitive, so every unresolved row
+        # counted as "known" (the repair below never ran) AND leaked into the
+        # summary as a state literally named UNKNOWN.
         known_states_count = (
             db.session.query(Transaction)
-            .filter(Transaction.ack_no == ack_no, Transaction.state.isnot(None), Transaction.state != "Unknown")
+            .filter(
+                Transaction.ack_no == ack_no,
+                Transaction.state.isnot(None),
+                func.upper(Transaction.state) != "UNKNOWN",
+            )
             .count()
         )
+        # Offline dict-only repair first — it fixes rows the old case-sensitive
+        # filter could never select. The network-backed pass stays gated.
+        _backfill_states_locally(ack_no)
         if known_states_count == 0:
             _resolve_unknown_states(ack_no)
 
-        from sqlalchemy import distinct, func
+        # func comes from the module-level import (line 103). Re-importing it here
+        # would make the name function-local and break the filter above.
+        from sqlalchemy import distinct
 
         state_summaries = (
             db.session.query(
@@ -4006,7 +4066,11 @@ def statewise_summary(ack_no):
                 func.sum(Transaction.amount).label("total_amount"),
                 func.group_concat(distinct(Transaction.ifsc_code)).label("ifsc_codes"),
             )
-            .filter(Transaction.ack_no == ack_no, Transaction.state.isnot(None), Transaction.state != "Unknown")
+            .filter(
+                Transaction.ack_no == ack_no,
+                Transaction.state.isnot(None),
+                func.upper(Transaction.state) != "UNKNOWN",
+            )
             .group_by(Transaction.state)
             .all()
         )

@@ -135,11 +135,28 @@ def get_ifsc_info(ifsc):
     return load_ifsc_table().get(ifsc.upper())
 
 
+# Virtual UPI / merchant routing IFSCs (YESB0YBLUPI, YESB0PTMUPI, HDFC0MERUPI,
+# INDB0MERCHA…) are real codes with no physical branch in the RBI registry, so a
+# lookup miss is expected, not a failure. Labelling them keeps them out of the
+# "Unknown" bucket and matches what the graph already shows (graph.js
+# isVirtualUpiIfsc) — the two must stay in sync.
+VIRTUAL_STATE_LABEL = "UPI / Merchant Node"
+VIRTUAL_BRANCH_LABEL = "Virtual UPI / Merchant"
+
+
+def is_virtual_upi_ifsc(ifsc):
+    """True for a UPI/merchant routing IFSC that has no branch of its own."""
+    if not ifsc:
+        return False
+    upper = str(ifsc).strip().upper()
+    return "UPI" in upper or "MERCH" in upper or upper == "NAN"
+
+
 def get_state(ifsc):
-    """State name for an IFSC, or 'Unknown'."""
+    """State name for an IFSC, the virtual-UPI label, or 'Unknown'."""
     info = get_ifsc_info(ifsc)
     if not info:
-        return "Unknown"
+        return VIRTUAL_STATE_LABEL if is_virtual_upi_ifsc(ifsc) else "Unknown"
     for key in ("STATE", "State", "STATE_NAME", "state"):
         if info.get(key):
             return str(info[key]).strip()
@@ -151,6 +168,8 @@ def get_state_city(ifsc):
     CITY1 preferred, CITY2 fallback. Returns ('Unknown', 'Unknown') when unresolved."""
     info = get_ifsc_info(ifsc)
     if not info:
+        if is_virtual_upi_ifsc(ifsc):
+            return VIRTUAL_STATE_LABEL, VIRTUAL_BRANCH_LABEL
         return "Unknown", "Unknown"
     state = "Unknown"
     for key in ("STATE", "State", "STATE_NAME", "state"):

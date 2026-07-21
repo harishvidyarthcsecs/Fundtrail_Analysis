@@ -54,17 +54,52 @@ def _msgbox(text, title="FundTrail"):
     print(f"{title}: {text}")
 
 
-_DATA_DIR = os.environ.get("FUNDTRAIL_DATA_DIR") or _default_data_dir()
-try:
-    os.makedirs(_DATA_DIR, exist_ok=True)
-except PermissionError:
-    _DATA_DIR = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "FundTrail")
-    os.makedirs(_DATA_DIR, exist_ok=True)
+def _ensure_data_dir(path):
+    """Create the data dir, surviving the two ways Windows makes this fail: a
+    non-directory squatting on the name (stray file, broken junction, an entry
+    virtualized by antivirus -> makedirs raises FileExistsError even with
+    exist_ok=True, because os.path.isdir() is False) and a locked/redirected
+    AppData. Returns the usable path, or None when it cannot be created."""
+    try:
+        os.makedirs(path, exist_ok=True)
+        return path
+    except FileExistsError:
+        try:
+            os.replace(path, f"{path}.bad-{int(time.time())}")
+            os.makedirs(path, exist_ok=True)
+            return path
+        except OSError:
+            pass
+    except OSError:
+        pass
+    return None
+
 
 if getattr(sys, "frozen", False):
     _APP_DIR = os.path.dirname(sys.executable)
 else:
     _APP_DIR = os.path.dirname(os.path.abspath(__file__))
+
+_DATA_DIR = os.environ.get("FUNDTRAIL_DATA_DIR") or _default_data_dir()
+_resolved = _ensure_data_dir(_DATA_DIR)
+if _resolved is None:
+    for _cand in (os.path.join(_APP_DIR, "FundTrail_data"),
+                  os.path.join(os.path.expanduser("~"), "FundTrail_data")):
+        _resolved = _ensure_data_dir(_cand)
+        if _resolved:
+            break
+if _resolved is None:
+    _msgbox(
+        f"FundTrail could not create its data folder:\n{_DATA_DIR}\n\n"
+        "Something that is not a folder already exists at that path, or your "
+        "antivirus is blocking it.\n\nFixes:\n"
+        "1. Allow FundTrail.exe in your antivirus (AVG: Settings > Blocked & Allowed apps).\n"
+        "2. In Explorer open %LOCALAPPDATA% and rename the 'FundTrail' entry to 'FundTrail.old'.\n"
+        "3. Or launch with a different folder:  set FUNDTRAIL_DATA_DIR=C:\\FundTrailData",
+        "FundTrail — cannot start",
+    )
+    sys.exit(1)
+_DATA_DIR = _resolved
 
 _LEGACY_DATA_DIR = os.path.join(_APP_DIR, "FundTrail_data")
 _PRIMARY_DB = os.path.join(_DATA_DIR, "fundtrail.db")
