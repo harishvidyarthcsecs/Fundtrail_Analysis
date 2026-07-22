@@ -1208,44 +1208,13 @@
           <input type="hidden" id="letter_type" name="letter_type">
           <input type="hidden" id="is_poh" name="is_poh" value="false">
           <input type="hidden" id="is_l1_grouped" name="is_l1_grouped" value="false">
-          <!-- Mode switch: the single-account path is unchanged; "Bulk from Excel"
-               posts an uploaded account list to /generate_bulk_letters instead. -->
-          <div id="letterModeSwitch" role="tablist" aria-label="Letter source"
-            style="display:flex; gap:8px; margin-bottom:10px;">
-            <button type="button" role="tab" aria-selected="true" id="letterModeSingleBtn" data-mode="single"
-              style="flex:1; padding:8px 10px; border:1px solid #047857; background:#047857; color:#fff; border-radius:6px; cursor:pointer;">Single
-              / selected accounts</button>
-            <button type="button" role="tab" aria-selected="false" id="letterModeBulkBtn" data-mode="bulk"
-              style="flex:1; padding:8px 10px; border:1px solid #047857; background:#fff; color:#047857; border-radius:6px; cursor:pointer;">Bulk
-              from Excel</button>
-          </div>
-
-          <div id="letterSingleOnly"
-            style="margin-top:8px; margin-bottom:6px; display:flex; gap:12px; flex-wrap:wrap; align-items:center;">
+          <div style="margin-top:8px; margin-bottom:6px; display:flex; gap:12px; flex-wrap:wrap; align-items:center;">
             <div style="flex:1; min-width:220px;">
               <label for="letter_type_select" style="font-weight:700;">Letter Type: </label>
               <select id="letter_type_select" style="padding:6px 8px; margin-left:8px;">
                 <option value="suspect">Suspect Account Letter</option>
                 <option value="victim">Victim Account Letter</option>
               </select>
-            </div>
-          </div>
-
-          <!-- Bulk mode: one the applicable procedures.94 notice per bank, built from the uploaded list. -->
-          <div id="letterBulkOnly" style="display:none; margin-bottom:6px;">
-            <label style="display:block;">Account list (.xlsx / .xls)<br>
-              <input type="file" id="bulk_excel_file" accept=".xlsx,.xls"
-                style="width:100%; padding:8px; margin-top:6px;"></label>
-            <p style="margin:6px 0 0; font-size:12px; color:#4b5563;">
-              Columns: <b>SNO, BANK ACCOUNT, BANK NAME, IFSC</b>. One letter per bank, accounts numbered 1, 2, 3…
-              — <a href="{{ url_for('static', filename='BULK_EXCEL_FORMAT.xlsx') }}" download>download the blank
-                format</a>.
-            </p>
-            <div style="display:flex; gap:12px; flex-wrap:wrap; margin-top:8px;">
-              <label style="flex:1; min-width:220px;">Statement From<br><input type="date" id="date_from"
-                  style="width:100%; padding:8px; margin-top:6px;"></label>
-              <label style="flex:1; min-width:220px;">Statement To<br><input type="date" id="date_to"
-                  style="width:100%; padding:8px; margin-top:6px;"></label>
             </div>
           </div>
           <div style="display:flex; gap:12px; flex-wrap:wrap;">
@@ -1817,9 +1786,6 @@
         const dd = String(d.getDate()).padStart(2, '0');
         dateInput.value = `${y}-${m}-${dd}`;
       }
-      // Always reopen on the single-account tab — bulk is an explicit choice, and
-      // a leftover bulk state would hide the account the caller just passed in.
-      if (typeof setLetterMode === 'function') setLetterMode('single');
       // Show modal
       overlay.style.display = 'flex';
     }
@@ -1835,71 +1801,6 @@
 
     document.getElementById('closeLetterModal').onclick = closeLetterModal;
     document.getElementById('cancelLetterBtn').onclick = closeLetterModal;
-
-    // ---- Letter mode: 'single' (per-account, case data) | 'bulk' (uploaded list) ----
-    let letterMode = 'single';
-
-    // Case-specific fields have no meaning in bulk mode. They are hidden AND their
-    // required flag is dropped, otherwise form.checkValidity() would fail on a
-    // hidden empty field and the Generate button would silently do nothing.
-    const BULK_HIDDEN_FIELD_IDS = ['Acknowledgement No', 'disputed_amount'];
-
-    function setLetterMode(mode) {
-      letterMode = mode === 'bulk' ? 'bulk' : 'single';
-      const isBulk = letterMode === 'bulk';
-
-      document.getElementById('letterSingleOnly').style.display = isBulk ? 'none' : 'flex';
-      document.getElementById('letterBulkOnly').style.display = isBulk ? 'block' : 'none';
-
-      BULK_HIDDEN_FIELD_IDS.forEach(id => {
-        const el = document.getElementById(id);
-        if (!el) return;
-        const label = el.closest('label');
-        if (label) label.style.display = isBulk ? 'none' : '';
-        if (isBulk) {
-          if (el.required) { el.dataset.wasRequired = '1'; }
-          el.required = false;
-        } else if (el.dataset.wasRequired === '1') {
-          el.required = true;
-        }
-      });
-
-      const singleBtn = document.getElementById('letterModeSingleBtn');
-      const bulkBtn = document.getElementById('letterModeBulkBtn');
-      [[singleBtn, !isBulk], [bulkBtn, isBulk]].forEach(([btn, active]) => {
-        if (!btn) return;
-        btn.setAttribute('aria-selected', String(active));
-        btn.style.background = active ? '#047857' : '#fff';
-        btn.style.color = active ? '#fff' : '#047857';
-      });
-    }
-
-    document.getElementById('letterModeSingleBtn').addEventListener('click', () => setLetterMode('single'));
-    document.getElementById('letterModeBulkBtn').addEventListener('click', () => setLetterMode('bulk'));
-
-    // Posts the uploaded account list; the server groups it into one letter per bank.
-    async function submitBulkLetters(common) {
-      const fileInput = document.getElementById('bulk_excel_file');
-      const file = (fileInput && fileInput.files && fileInput.files[0]) || null;
-      if (!file) {
-        alert('Please choose the account list (.xlsx or .xls) first.');
-        return null;
-      }
-
-      const fd = new FormData();
-      fd.append('excel_file', file);
-      ['officer_name', 'officer_designation', 'officer_phone', 'officer_email', 'crime_no']
-        .forEach(k => fd.append(k, common[k] || ''));
-      fd.append('letter_date', common.letter_date || '');
-      fd.append('date_from', formatToDDMMYYYY((document.getElementById('date_from') || {}).value || ''));
-      fd.append('date_to', formatToDDMMYYYY((document.getElementById('date_to') || {}).value || ''));
-
-      return fetch('/generate_bulk_letters', {
-        method: 'POST',
-        headers: { 'X-CSRFToken': csrfToken },
-        body: fd
-      });
-    }
 
     // Submit letter form: POST JSON to server and open returned HTML in new tab
     // CHANGED: Use click listener on button to ensure better control and debugging
@@ -1933,18 +1834,41 @@
           disputed_amount: document.getElementById('disputed_amount').value
         };
 
-        // Bulk mode short-circuits the account-selection logic below: the accounts
-        // come from the uploaded workbook, not from the case's transactions.
-        let res;
-        if (letterMode === 'bulk') {
-          res = await submitBulkLetters(common);
-          if (!res) return;  // no file chosen — submitBulkLetters already told the user
+        // Gather selected accounts from hold table (if modal was opened from it)
+        const selectedAccounts = Array.from(document.querySelectorAll('.hold-row-select:checked')).map(cb => cb.dataset.accountNumber).filter(Boolean);
+        // Also allow manual account entered in the modal (visible input) or hidden input (populated by openLetterModal)
+        const visibleManualAcc = (document.getElementById('letter_account_input') || {}).value || '';
+        const hiddenManualAcc = (document.getElementById('letter_account') || {}).value || '';
+        const manualAcc = visibleManualAcc.trim() || hiddenManualAcc.trim();
+
+        let accountsToGenerate = [];
+        if (selectedAccounts.length > 0) {
+          accountsToGenerate = expandAccountsFromSelections(selectedAccounts);
+        } else if (manualAcc) {
+          accountsToGenerate = [manualAcc];
         } else {
-          res = await submitSingleLetters(common);
-          if (!res) return;
+          alert('Please select at least one account from the table or enter an account number in the Account Number field.');
+          btn.textContent = originalText;
+          btn.disabled = false;
+          return;
         }
 
+        // Send single batch request
+        const payload = { ...common, account_numbers: accountsToGenerate };
+        console.log('Sending batch request for:', accountsToGenerate);
+
+        const res = await fetch('/generate_letter_docx', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRFToken': csrfToken
+          },
+          body: JSON.stringify(payload)
+        });
+
         if (!res.ok) {
+          // Show the REAL backend message (e.g. invalid phone/email, no accounts) ONCE,
+          // then stop — don't throw, or the catch below would pop a second alert.
           let errMsg = res.statusText || 'Request failed';
           try {
             const errData = await res.json();
@@ -1955,7 +1879,8 @@
           return;
         }
 
-        let filename = letterMode === 'bulk' ? 'Bulk_Letters.zip' : `Letters_${ackNo}.zip`;
+        // Use filename from Content-Disposition header if available, else default
+        let filename = `Letters_${ackNo}.zip`;
         const disposition = res.headers.get('Content-Disposition');
         if (disposition && disposition.includes('attachment')) {
           const filenameRegex = /filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/;
@@ -1973,6 +1898,7 @@
         _bt.done();
 
         closeLetterModal();
+
       } catch (err) {
         console.error('Letter generation failed', err);
         alert('An error occurred while generating the letter: ' + err.message);
@@ -1981,40 +1907,6 @@
         btn.disabled = false;
       }
     });
-
-    // Original single/selected-account path, unchanged apart from being lifted
-    // into its own function so the Generate button can pick a mode.
-    async function submitSingleLetters(common) {
-      // Gather selected accounts from hold table (if modal was opened from it)
-      const selectedAccounts = Array.from(document.querySelectorAll('.hold-row-select:checked')).map(cb => cb.dataset.accountNumber).filter(Boolean);
-      // Also allow manual account entered in the modal (visible input) or hidden input (populated by openLetterModal)
-      const visibleManualAcc = (document.getElementById('letter_account_input') || {}).value || '';
-      const hiddenManualAcc = (document.getElementById('letter_account') || {}).value || '';
-      const manualAcc = visibleManualAcc.trim() || hiddenManualAcc.trim();
-
-      let accountsToGenerate = [];
-      if (selectedAccounts.length > 0) {
-        accountsToGenerate = expandAccountsFromSelections(selectedAccounts);
-      } else if (manualAcc) {
-        accountsToGenerate = [manualAcc];
-      } else {
-        alert('Please select at least one account from the table or enter an account number in the Account Number field.');
-        return null;  // caller restores the button state
-      }
-
-      // Send single batch request
-      const payload = { ...common, account_numbers: accountsToGenerate };
-      console.log('Sending batch request for:', accountsToGenerate);
-
-      return fetch('/generate_letter_docx', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-CSRFToken': csrfToken
-        },
-        body: JSON.stringify(payload)
-      });
-    }
 
     // Remove the old submit listener if it exists (by ID replacement or just ignoring it)
     // Since we replaced the addEventListener block, the old one is gone.

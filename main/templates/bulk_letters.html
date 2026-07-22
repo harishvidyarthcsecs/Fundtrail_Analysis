@@ -1,0 +1,183 @@
+{% extends "_layout.html" %}
+{% block title %}Bulk Bank Letters{% endblock %}
+
+{% block breadcrumbs %}
+<nav class="breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('index') }}">Dashboard</a><span class="sep">›</span>
+  <span class="current">Bulk Bank Letters</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<header class="page-header">
+  <div>
+    <h1>Bulk Bank Letters</h1>
+    <div class="sub">Records Request Notice — one letter per bank, generated from an account list</div>
+  </div>
+  <a href="{{ url_for('static', filename='BULK_EXCEL_FORMAT.xlsx') }}" download class="btn btn-secondary">
+    Download blank format
+  </a>
+</header>
+
+<div class="alert mb-6">
+  This does not need a case. Fill the Excel with the suspect accounts, upload it, and every bank gets its own
+  letter with its accounts numbered 1, 2, 3… Rows are grouped by <b>BANK NAME</b>; if that cell is blank the
+  IFSC decides the bank, so no row is dropped.
+</div>
+
+<form id="bulkLetterForm" enctype="multipart/form-data">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+
+  <div class="grid-2 mb-6">
+    <!-- Account list -->
+    <section class="ds-card" aria-labelledby="bulkFileTitle">
+      <div class="card-header"><h2 class="card-title" id="bulkFileTitle">Account List</h2></div>
+
+      <div class="form-group">
+        <label class="form-label" for="bulk_excel_file">Excel file (.xlsx or .xls)</label>
+        <input class="form-input" type="file" id="bulk_excel_file" name="excel_file" accept=".xlsx,.xls" required>
+      </div>
+      <p class="form-hint">Columns: <b>SNO</b>, <b>BANK ACCOUNT</b>, <b>BANK NAME</b>, <b>IFSC</b>.</p>
+
+      <div class="grid-2 mt-4">
+        <div class="form-group">
+          <label class="form-label" for="date_from">Statement from</label>
+          <input class="form-input" type="date" id="date_from" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="date_to">Statement to</label>
+          <input class="form-input" type="date" id="date_to" required>
+        </div>
+      </div>
+      <p class="form-hint">The period of the account statement being demanded from the bank.</p>
+    </section>
+
+    <!-- Investigating officer block -->
+    <section class="ds-card" aria-labelledby="bulkOfficerTitle">
+      <div class="card-header"><h2 class="card-title" id="bulkOfficerTitle">Investigating Officer</h2></div>
+
+      <div class="form-group">
+        <label class="form-label" for="officer_name">Officer name</label>
+        <input class="form-input" type="text" id="officer_name" required
+          value="{{ current_user.name if current_user.is_authenticated and current_user.name else '' }}">
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="officer_designation">Designation</label>
+        <input class="form-input" type="text" id="officer_designation" required
+          value="{{ current_user.rank if current_user.is_authenticated and current_user.rank else '' }}">
+      </div>
+      <div class="grid-2">
+        <div class="form-group">
+          <label class="form-label" for="officer_phone">Phone</label>
+          <input class="form-input" type="text" id="officer_phone" placeholder="+91XXXXXXXXXX" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="officer_email">Email</label>
+          <input class="form-input" type="email" id="officer_email" required
+            value="{{ current_user.email if current_user.is_authenticated and current_user.email else '' }}">
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="form-group">
+          <label class="form-label" for="crime_no">Crime No with section</label>
+          <input class="form-input" type="text" id="crime_no" placeholder="12/2026 u/s 318(4) BNS" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="letter_date">Letter date</label>
+          <input class="form-input" type="date" id="letter_date" required>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <button class="btn btn-primary" type="submit" id="bulkGenerateBtn">Generate letters (ZIP)</button>
+  <span id="bulkStatus" class="form-hint" style="margin-left:12px"></span>
+</form>
+{% endblock %}
+
+{% block scripts %}
+<script nonce="{{ csp_nonce }}">
+  (function () {
+    const csrfToken = "{{ csrf_token() }}";
+    const form = document.getElementById('bulkLetterForm');
+    const btn = document.getElementById('bulkGenerateBtn');
+    const status = document.getElementById('bulkStatus');
+
+    // The .docx template prints dates as they arrive and the rest of FundTrail
+    // writes dd-mm-yyyy into letters, so convert the native yyyy-mm-dd here.
+    function toDDMMYYYY(value) {
+      if (!value) return '';
+      const parts = value.split('-');
+      return parts.length === 3 ? `${parts[2]}-${parts[1]}-${parts[0]}` : value;
+    }
+
+    // Default the letter date and statement end date to today.
+    const today = new Date();
+    const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+    ['letter_date', 'date_to'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el && !el.value) el.value = iso;
+    });
+
+    form.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      if (!form.checkValidity()) { form.reportValidity(); return; }
+
+      const original = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = 'Generating…';
+      status.textContent = '';
+
+      try {
+        const fd = new FormData();
+        fd.append('excel_file', document.getElementById('bulk_excel_file').files[0]);
+        ['officer_name', 'officer_designation', 'officer_phone', 'officer_email', 'crime_no']
+          .forEach(id => fd.append(id, document.getElementById(id).value));
+        ['letter_date', 'date_from', 'date_to']
+          .forEach(id => fd.append(id, toDDMMYYYY(document.getElementById(id).value)));
+
+        const res = await fetch("{{ url_for('generate_bulk_letters') }}", {
+          method: 'POST',
+          headers: { 'X-CSRFToken': csrfToken },
+          body: fd
+        });
+
+        if (!res.ok) {
+          let msg = res.statusText || 'Request failed';
+          try { const j = await res.json(); msg = j.error || j.message || msg; } catch (_) { /* not JSON */ }
+          status.textContent = msg;
+          alert(msg);
+          return;
+        }
+
+        let filename = 'Bulk_Letters.zip';
+        const disposition = res.headers.get('Content-Disposition');
+        if (disposition && disposition.includes('attachment')) {
+          const m = /filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/.exec(disposition);
+          if (m && m[1]) filename = m[1].replace(/['"]/g, '');
+        }
+
+        const blob = await res.blob();
+        // saveBlobCompat gives the exe its native Save-As dialog; plain browsers
+        // fall through to an anchor download.
+        if (typeof saveBlobCompat === 'function') {
+          await saveBlobCompat(blob, filename);
+        } else {
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url; a.download = filename;
+          document.body.appendChild(a); a.click(); a.remove();
+          URL.revokeObjectURL(url);
+        }
+        status.textContent = `Downloaded ${filename}`;
+      } catch (err) {
+        console.error('Bulk letter generation failed', err);
+        alert('An error occurred while generating the letters: ' + (err && err.message ? err.message : err));
+      } finally {
+        btn.disabled = false;
+        btn.textContent = original;
+      }
+    });
+  })();
+</script>
+{% endblock %}

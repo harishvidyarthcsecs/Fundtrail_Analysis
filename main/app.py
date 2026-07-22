@@ -5569,6 +5569,19 @@ def _render_bulk_letter(bank, rows, context):
     return doc
 
 
+@app.route("/bulk_letters", methods=["GET"])
+@login_required
+def bulk_letters():
+    """The bulk-letter workbench, reached from the Admin / Officer dashboard.
+
+    Deliberately a page of its own rather than a control inside the case graph:
+    a bulk list belongs to no case, so burying it behind "open a case first"
+    would be the wrong route to it.
+    """
+    log_usage("view_bulk_letters")
+    return render_template("bulk_letters.html")
+
+
 @app.route("/generate_bulk_letters", methods=["POST"])
 @login_required
 @limiter.limit("20 per hour")
