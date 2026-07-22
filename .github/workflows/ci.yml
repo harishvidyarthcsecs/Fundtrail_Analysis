@@ -56,14 +56,14 @@ jobs:
           python-version: '3.11'
       - name: Dependency CVE audit
         run: |
-          pip install bandit pip-audit
+          pip install --only-binary :all: bandit==1.9.4 pip-audit==2.10.1
           bandit --ini .bandit -r main/app.py main/models.py main/ifsc_utils.py main/scripts main/tests -f json
           pip-audit -r main/requirements.txt --no-deps
       - name: GitGuardian secret scan
         env:
           GITGUARDIAN_API_KEY: ${{ secrets.GITGUARDIAN_API_KEY }}
         run: |
-          pip install ggshield
+          pip install --only-binary :all: ggshield==1.52.2
           ggshield scan path .
       # SOOS SCA is disabled to resolve SonarCloud third-party action pinning warning
       # - name: SOOS SCA
@@ -82,5 +82,5 @@ jobs:
           python-version: '3.11'
       - name: Ruff
         run: |
-          pip install ruff
+          pip install --only-binary :all: ruff==0.15.22
           ruff check main/ dev_seed.py
