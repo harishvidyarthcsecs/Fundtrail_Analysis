@@ -54,15 +54,15 @@ function initFilterBar(tableId, config) {
   const parseDateLoose = (s) => {
     s = String(s || '').trim();
     if (!s) return null;
-    const time = '(?:[\\sT,]+(\\d{1,2}):(\\d{2})(?::(\\d{2}))?)?';
-    let m = new RegExp('^(\\d{1,2})[\\s.-]+([A-Za-z]+)[\\s,.-]+(\\d{4})' + time).exec(s);
+    const time = String.raw`(?:[\sT,]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?`;
+    let m = new RegExp(String.raw`^(\d{1,2})[\s.-]+([A-Za-z]+)[\s,.-]+(\d{4})` + time).exec(s);
     if (m) {
       const mon = FB_MONTHS[m[2].slice(0, 3).toLowerCase()];
       if (mon != null) return new Date(+m[3], mon, +m[1], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)).getTime();
     }
-    m = new RegExp('^(\\d{1,2})[/.-](\\d{1,2})[/.-](\\d{4})' + time).exec(s);
+    m = new RegExp(String.raw`^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})` + time).exec(s);
     if (m) return new Date(+m[3], +m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)).getTime();
-    m = new RegExp('^(\\d{4})-(\\d{1,2})-(\\d{1,2})' + time).exec(s);
+    m = new RegExp(String.raw`^(\d{4})-(\d{1,2})-(\d{1,2})` + time).exec(s);
     if (m) return new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)).getTime();
     return null;
   };

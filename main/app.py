@@ -168,6 +168,12 @@ MIME_PDF = "application/pdf"
 BANK_UNKNOWN = "Unknown Bank"
 LABEL_SUSPECT_ACCOUNT_NUMBER = "Suspect Account Number"
 MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+MIME_ZIP = "application/zip"
+EXT_XLSX = ".xlsx"
+# Placeholder printed when the officer left the crime number blank.
+DEFAULT_CRIME_NO = "<Cr.No>"
+# OOXML tag that marks a table row as a header repeated on every page.
+TAG_TBL_HEADER = "w:tblHeader"
 COL_TRANSACTION_ID_UTR_NUMBER = "Transaction Id / UTR Number"
 COL_ACCOUNT_NO = "Account No"
 COL_ACCOUNT_NO_FULL = "Account No./ (Wallet /PG/PA) Id"
@@ -3052,7 +3058,7 @@ def upload_excel():
     # secure_filename strips any directory components / path-traversal sequences;
     # enforce the .xlsx and .xls extensions case-insensitively on the *sanitised* name.
     filename = secure_filename(file.filename)
-    is_xlsx = filename.lower().endswith(".xlsx") if filename else False
+    is_xlsx = filename.lower().endswith(EXT_XLSX) if filename else False
     is_xls = filename.lower().endswith(".xls") if filename else False
     if not filename or not (is_xlsx or is_xls):
         return _upload_reply("Invalid file type. Only .xlsx and .xls workbooks are accepted.", "warning")
@@ -3749,7 +3755,7 @@ def _acc_variants(val):
     digits = re.sub(r"\D", "", stripped)
     if digits:
         forms.add(digits)
-    for f in list(forms):
+    for f in tuple(forms):
         nz = f.lstrip("0")
         if nz:
             forms.add(nz)
@@ -3839,7 +3845,7 @@ def atm_data(ack_no):
         if not file_bytes:
             return jsonify({"atm": []})
 
-        is_xlsx = up.filename.lower().endswith(".xlsx") if (up and up.filename) else True
+        is_xlsx = up.filename.lower().endswith(EXT_XLSX) if (up and up.filename) else True
         excel_engine = "openpyxl" if is_xlsx else "xlrd"
         xls = pd.ExcelFile(io.BytesIO(file_bytes), engine=excel_engine)
 
@@ -5068,7 +5074,7 @@ class _LetterDocxBatch:
             "<Name>": self.context["officer_name"],
             "<Phno>": self.context["officer_phone"],
             "<email id>": self.context["officer_email"],
-            "<Cr.No>": self.context["crime_no"],
+            DEFAULT_CRIME_NO: self.context["crime_no"],
             "<Acknowledgement no>": self.context["Acknowledgement No"],
             "<Account No>": facts["account"],
             "<To Date>": self.context["letter_date"],
@@ -5141,7 +5147,7 @@ class _LetterDocxBatch:
         if target_table:
             tr = target_table.rows[0]._tr
             tr_pr = tr.get_or_add_trPr()
-            tbl_header = OxmlElement("w:tblHeader")
+            tbl_header = OxmlElement(TAG_TBL_HEADER)
             tr_pr.append(tbl_header)
             for i in range(len(target_table.rows) - 1, 0, -1):
                 row = target_table.rows[i]
@@ -5170,7 +5176,7 @@ class _LetterDocxBatch:
         target_table.style = "Table Grid"
         tr = target_table.rows[0]._tr
         tr_pr = tr.get_or_add_trPr()
-        tbl_header = OxmlElement("w:tblHeader")
+        tbl_header = OxmlElement(TAG_TBL_HEADER)
         tr_pr.append(tbl_header)
         hdr_cells = target_table.rows[0].cells
         headers = [
@@ -5317,7 +5323,7 @@ def generate_letter_docx():
             "officer_phone": data.get("officer_phone", "<Phone>"),
             "officer_email": data.get("officer_email", "<email id>"),
             "letter_date": data.get("letter_date", datetime.now().strftime("%d-%m-%Y")),
-            "crime_no": data.get("crime_no", "<Cr.No>"),
+            "crime_no": data.get("crime_no", DEFAULT_CRIME_NO),
             "Acknowledgement No": data.get("Acknowledgement No", ack_no or "<Acknowledgement no>"),
         }
 
@@ -5359,7 +5365,7 @@ def generate_letter_docx():
             filename=f"{len(account_numbers)} account(s); type={letter_type or 'suspect'}",
             ack_no=ack_no,
         )
-        return send_file(zip_buffer, mimetype="application/zip", as_attachment=True, download_name=zip_filename)
+        return send_file(zip_buffer, mimetype=MIME_ZIP, as_attachment=True, download_name=zip_filename)
 
     except Exception as e:
         logger.exception(f"Error generating DOCX letter: {e}")
@@ -5444,7 +5450,7 @@ def _bulk_placeholders(context):
 def _bulk_excel_engine(filename):
     """Engine for the uploaded workbook, or None if the extension is not Excel."""
     lowered = (filename or "").lower()
-    if lowered.endswith(".xlsx"):
+    if lowered.endswith(EXT_XLSX):
         return "openpyxl"
     if lowered.endswith(".xls"):
         return "xlrd"
@@ -5555,7 +5561,7 @@ def _render_bulk_letter(bank, rows, context):
 
     # Repeat the header on every page, then clear the template's filler rows.
     tr_pr = table.rows[0]._tr.get_or_add_trPr()
-    tr_pr.append(OxmlElement("w:tblHeader"))
+    tr_pr.append(OxmlElement(TAG_TBL_HEADER))
     for idx in range(len(table.rows) - 1, 0, -1):
         element = table.rows[idx]._element
         element.getparent().remove(element)
@@ -5606,7 +5612,7 @@ def generate_bulk_letters():
         context = {
             **data,
             "letter_date": (request.form.get("letter_date") or "").strip() or today,
-            "crime_no": (request.form.get("crime_no") or "").strip() or "<Cr.No>",
+            "crime_no": (request.form.get("crime_no") or "").strip() or DEFAULT_CRIME_NO,
             "date_from": (request.form.get("date_from") or "").strip() or "<From Date>",
             "date_to": (request.form.get("date_to") or "").strip() or today,
         }
@@ -5630,7 +5636,7 @@ def generate_bulk_letters():
         )
         return send_file(
             zip_buffer,
-            mimetype="application/zip",
+            mimetype=MIME_ZIP,
             as_attachment=True,
             download_name=f"Bulk_Letters_{datetime.now().strftime('%d-%m-%Y')}.zip",
         )
@@ -7623,7 +7629,7 @@ def download_letters_zip(ack_no):
                 zf.write(full, os.path.relpath(full, base_dir))
     buf.seek(0)
     log_usage("download_letters_zip", ack_no=ack)
-    return send_file(buf, mimetype="application/zip", as_attachment=True, download_name=f"Letters_{ack}.zip")
+    return send_file(buf, mimetype=MIME_ZIP, as_attachment=True, download_name=f"Letters_{ack}.zip")
 
 
 # Fix: SonarCloud python:S1192 — placeholder sheet text used by every empty export frame

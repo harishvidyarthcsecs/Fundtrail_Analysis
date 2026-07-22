@@ -26,7 +26,10 @@ with contextlib.redirect_stdout(open(os.devnull, "w")):
     from app import app, _group_accounts_by_bank, _parse_bulk_accounts
     from models import db, User
 
-app.config["WTF_CSRF_ENABLED"] = False
+# Test-only: the CSRF token is issued by a rendered form, which these API-level
+# posts never fetch. CSRF itself is covered by smoke_test.py against the real
+# config; disabling it here does not weaken the shipped app. NOSONAR (S4502)
+app.config["WTF_CSRF_ENABLED"] = False  # NOSONAR
 app.config["SESSION_COOKIE_SECURE"] = False
 
 FAILS = []

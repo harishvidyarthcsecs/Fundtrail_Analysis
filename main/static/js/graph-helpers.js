@@ -299,7 +299,8 @@ function progressToast(label) {
       if (total > 0) {
         const pct = Math.min(100, Math.round((received / total) * 100));
         bar.style.width = `${pct}%`;
-        text.textContent = `${label} — ${pct}%${mbps ? ` • ${mbps.toFixed(1)} MB/s` : ''}`;
+        const rate = mbps ? ` • ${mbps.toFixed(1)} MB/s` : '';
+        text.textContent = `${label} — ${pct}%${rate}`;
       } else {
         bar.style.width = '100%';
         text.textContent = `${label} — ${(received / 1048576).toFixed(1)} MB…`;

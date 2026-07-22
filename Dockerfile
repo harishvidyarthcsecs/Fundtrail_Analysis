@@ -17,7 +17,7 @@ WORKDIR /app
 # pycairo (transitive: xhtml2pdf -> svglib -> rlPyCairo) has no Linux wheel and
 # compiles against the cairo headers, hence the build packages here.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        gcc pkg-config libcairo2-dev \
+        gcc libcairo2-dev pkg-config \
     && rm -rf /var/lib/apt/lists/*
 
 # Dependencies first — cached layer, rebuilds only when requirements change.

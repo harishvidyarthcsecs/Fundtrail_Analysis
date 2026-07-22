@@ -144,7 +144,14 @@
 
         if (!res.ok) {
           let msg = res.statusText || 'Request failed';
-          try { const j = await res.json(); msg = j.error || j.message || msg; } catch (_) { /* not JSON */ }
+          try {
+            const j = await res.json();
+            msg = j.error || j.message || msg;
+          } catch (parseErr) {
+            // Body was not JSON (proxy error page, truncated response) — keep the
+            // status text and record why the richer message was unavailable.
+            console.debug('Bulk letter error body was not JSON:', parseErr);
+          }
           status.textContent = msg;
           alert(msg);
           return;

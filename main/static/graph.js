@@ -925,7 +925,7 @@ function showBurstHoldPopup(node) {
       // Determine if the node is currently fully expanded/open on the graph
       let isOpen = true;
       let curr = c;
-      while (curr && curr.parent) {
+      while (curr?.parent) {
         if (!curr.parent.children?.includes(curr)) {
           isOpen = false;
           break;

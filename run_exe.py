@@ -312,7 +312,8 @@ def _serve_process():
     )
     try:
         import app as _app  # noqa: PLC0415  builds the Flask app + seeds the DB at import time
-    except Exception as _exc:  # noqa: BLE001 — anything fatal here must be explained, not silent
+    # Anything fatal here must be explained to the user, never swallowed silently.
+    except Exception as _exc:  # noqa: BLE001
         _report_crash("FundTrail failed to start (error while loading the application)", _exc)
         sys.exit(1)
     try:
