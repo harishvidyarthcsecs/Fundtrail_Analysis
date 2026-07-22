@@ -17,6 +17,10 @@ datas = [
     ('main/IFSC_CODES.pkl.gz', '.'),  # gzipped (9.9 MB vs 37.6 MB plain) — ifsc_utils prefers .gz
     ('main/letter_template_suspect_accounts.docx', '.'),
     ('main/letter_template_victim_account.docx', '.'),
+    # the applicable procedures.94 notice used by bulk letter generation. The blank Excel format
+    # (main/static/BULK_EXCEL_FORMAT.xlsx) needs no entry — 'main/static' above
+    # already ships the whole folder.
+    ('main/letter_template_bank_bulk.docx', '.'),
 ]
 # Packages that ship data files PyInstaller misses unless asked. openpyxl ships
 # theme/style XML that pd.read_excel() needs at runtime — without it the frozen

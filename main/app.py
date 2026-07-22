@@ -5367,6 +5367,267 @@ def generate_letter_docx():
 
 
 # ---------------------------------------------------------------------------
+# 9b. Routes: bulk letters from an uploaded account list
+#
+# Unlike /generate_letter_docx above, this path is NOT tied to a case: the
+# officer uploads a plain account list (SNO / BANK ACCOUNT / BANK NAME / IFSC)
+# and gets back one the applicable procedures.94 notice per bank. Nothing is read from or written
+# to the Transaction table, and the workbook is never persisted to disk.
+# ---------------------------------------------------------------------------
+
+BULK_TEMPLATE_NAME = "letter_template_bank_bulk.docx"
+
+# Column headers officers actually use for the same four fields.
+_BULK_COL_VARIANTS = {
+    "account": ("BANK ACCOUNT", "BANK ACC NO", "ACCOUNT NUMBER", "ACCOUNT NO", "A/C NO", "ACCOUNT"),
+    "bank": ("BANK NAME", "BANK"),
+    "ifsc": ("IFSC", "IFSC CODE"),
+    "sno": ("SNO", "S NO", "S. NO.", "SERIAL NO"),
+}
+
+
+def _coalesce_runs_for_placeholders(paragraph):
+    """Word splits '{{Officer_Name}}' across runs ('{{', 'Officer_Name', '}}'),
+    which defeats run-level replacement. Merge the paragraph's runs into the
+    first one so the whole token is visible to a single .replace().
+
+    Only called for paragraphs that contain '{{'. The paragraph keeps the first
+    run's formatting — acceptable here because every placeholder in
+    letter_template_bank_bulk.docx sits in a uniformly formatted paragraph.
+    """
+    runs = paragraph.runs
+    if len(runs) < 2:
+        return
+    merged = "".join(r.text for r in runs)
+    runs[0].text = merged
+    for extra in runs[1:]:
+        extra.text = ""
+
+
+def _replace_bulk_placeholders(doc, mapping):
+    """Substitute {{Token}} placeholders across body paragraphs and table cells."""
+
+    def _sub(paragraph):
+        if "{{" not in paragraph.text:
+            return
+        _coalesce_runs_for_placeholders(paragraph)
+        for run in paragraph.runs:
+            if "{{" not in run.text:
+                continue
+            for key, val in mapping.items():
+                if key in run.text:
+                    run.text = run.text.replace(key, str(val))
+
+    for paragraph in doc.paragraphs:
+        _sub(paragraph)
+    for table in doc.tables:
+        for row in table.rows:
+            for cell in row.cells:
+                for paragraph in cell.paragraphs:
+                    _sub(paragraph)
+
+
+def _bulk_placeholders(context):
+    return {
+        "{{Officer_Name}}": context["officer_name"],
+        "{{Officer_Designation}}": context["officer_designation"],
+        "{{Officer_Phone}}": context["officer_phone"],
+        "{{Officer_Email}}": context["officer_email"],
+        "{{Letter_Date}}": context["letter_date"],
+        "{{Crime_No_with_Section}}": context["crime_no"],
+        "{{Date_From}}": context["date_from"],
+        "{{Date_To}}": context["date_to"],
+        "{{Bank}}": context["bank"],
+    }
+
+
+def _bulk_excel_engine(filename):
+    """Engine for the uploaded workbook, or None if the extension is not Excel."""
+    lowered = (filename or "").lower()
+    if lowered.endswith(".xlsx"):
+        return "openpyxl"
+    if lowered.endswith(".xls"):
+        return "xlrd"
+    return None
+
+
+def _parse_bulk_accounts(storage):
+    """Validate and parse the uploaded account list.
+
+    Returns (rows, error_message); rows is a list of {account, bank, ifsc} dicts.
+    Mirrors the hardening in upload_excel(): sanitised filename, extension check
+    and magic-byte sniff — but keeps the workbook in memory, since a bulk list
+    belongs to no case and must not linger in UPLOAD_FOLDER.
+    """
+    if storage is None or not storage.filename:
+        return [], "No file selected. Please choose a .xlsx or .xls workbook."
+
+    filename = secure_filename(storage.filename)
+    engine = _bulk_excel_engine(filename)
+    if engine is None:
+        return [], "Invalid file type. Only .xlsx and .xls workbooks are accepted."
+
+    payload = storage.read()
+    magic_ok = (engine == "openpyxl" and payload[:2] == b"PK") or (
+        engine == "xlrd" and payload[:4] == b"\xd0\xcf\x11\xe0"
+    )
+    if not magic_ok:
+        logger.warning("Rejected non-excel bulk upload (bad magic bytes): %s", filename)
+        return [], "That file is not a valid Excel workbook and was rejected."
+
+    try:
+        # dtype=str keeps leading zeros in account numbers (same reason as upload_excel).
+        df = pd.read_excel(io.BytesIO(payload), engine=engine, dtype=str)
+    except Exception as exc:
+        logger.exception("Error reading bulk account workbook: %s", exc)
+        return [], "Error reading the workbook. Please ensure it is a valid Excel file."
+
+    columns = list(df.columns)
+    # find_column_by_variants falls back to the target name when nothing matches,
+    # so a miss looks like a hit. Keep only names that are real columns.
+    resolved = {}
+    for field, variants in _BULK_COL_VARIANTS.items():
+        match = find_column_by_variants(columns, variants[0], variants)
+        resolved[field] = match if match in columns else None
+    if not resolved["account"]:
+        return [], (
+            "The workbook has no account-number column. Expected headers: "
+            "SNO, BANK ACCOUNT, BANK NAME, IFSC — download the blank format and try again."
+        )
+
+    rows = []
+    seen = set()
+    for _, record in df.iterrows():
+        account = clean_str(record.get(resolved["account"]))
+        if not account:
+            continue  # blank filler row
+        bank = clean_str(record.get(resolved["bank"])) if resolved["bank"] else ""
+        ifsc = clean_str(record.get(resolved["ifsc"])).upper() if resolved["ifsc"] else ""
+        key = (account, bank.upper())
+        if key in seen:
+            continue  # the same account listed twice for one bank is still one notice
+        seen.add(key)
+        rows.append({"account": account, "bank": bank, "ifsc": ifsc})
+
+    if not rows:
+        return [], "No account numbers found in the workbook."
+    return rows, None
+
+
+def _group_accounts_by_bank(rows):
+    """Group rows by bank, preserving first-seen order (dicts keep insertion order).
+
+    One letter per bank, however many accounts it has — the notice is addressed
+    to a single bank's nodal officer, so a letter must never mix banks. A blank
+    bank cell falls back to the IFSC prefix (its first 4 chars identify the bank),
+    then to BANK_UNKNOWN, so such rows are still sent rather than silently dropped.
+    """
+    grouped = {}
+    for row in rows:
+        label = row["bank"].strip()
+        if not label:
+            label = row["ifsc"][:4].upper() if row["ifsc"] else BANK_UNKNOWN
+        grouped.setdefault(label, []).append(row)
+    return grouped
+
+
+def _render_bulk_letter(bank, rows, context):
+    """One the applicable procedures.94 notice for a single bank, with its accounts numbered 1..N."""
+    template_path = resource_path(BULK_TEMPLATE_NAME)
+    if not os.path.exists(template_path):
+        logger.error("Bulk letter template missing at %s", template_path)
+        return None
+
+    doc = Document(template_path)
+    _replace_bulk_placeholders(doc, _bulk_placeholders({**context, "bank": bank}))
+
+    table = None
+    for candidate in doc.tables:
+        if not candidate.rows:
+            continue
+        headers = [c.text.strip().upper() for c in candidate.rows[0].cells]
+        if "BANK ACC NO" in headers or "SNO" in headers:
+            table = candidate
+            break
+    if table is None:
+        logger.error("Account table not found in %s", BULK_TEMPLATE_NAME)
+        return doc
+
+    # Repeat the header on every page, then clear the template's filler rows.
+    tr_pr = table.rows[0]._tr.get_or_add_trPr()
+    tr_pr.append(OxmlElement("w:tblHeader"))
+    for idx in range(len(table.rows) - 1, 0, -1):
+        element = table.rows[idx]._element
+        element.getparent().remove(element)
+
+    for serial, row in enumerate(rows, 1):
+        cells = table.add_row().cells
+        cells[0].text = str(serial)
+        cells[1].text = row["account"]
+        if len(cells) > 2:
+            cells[2].text = row["ifsc"] or "N/A"
+    return doc
+
+
+@app.route("/generate_bulk_letters", methods=["POST"])
+@login_required
+@limiter.limit("20 per hour")
+def generate_bulk_letters():
+    """Build one bank notice per bank from an uploaded account list, as a ZIP."""
+    try:
+        rows, parse_error = _parse_bulk_accounts(request.files.get("excel_file"))
+        if parse_error:
+            return jsonify({"error": parse_error}), 400
+
+        data = {
+            "officer_name": (request.form.get("officer_name") or "").strip(),
+            "officer_designation": (request.form.get("officer_designation") or "").strip(),
+            "officer_phone": (request.form.get("officer_phone") or "").strip(),
+            "officer_email": (request.form.get("officer_email") or "").strip(),
+        }
+        contact_error = _validate_officer_contact(data)
+        if contact_error is not None:
+            return contact_error
+
+        today = datetime.now().strftime("%d-%m-%Y")
+        context = {
+            **data,
+            "letter_date": (request.form.get("letter_date") or "").strip() or today,
+            "crime_no": (request.form.get("crime_no") or "").strip() or "<Cr.No>",
+            "date_from": (request.form.get("date_from") or "").strip() or "<From Date>",
+            "date_to": (request.form.get("date_to") or "").strip() or today,
+        }
+
+        grouped = _group_accounts_by_bank(rows)
+        zip_buffer = io.BytesIO()
+        with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+            for index, (bank, bank_rows) in enumerate(grouped.items(), 1):
+                doc = _render_bulk_letter(bank, bank_rows, context)
+                if doc is None:
+                    return jsonify({"error": MSG_DOC_GENERATION_ERROR}), 500
+                doc_buffer = io.BytesIO()
+                doc.save(doc_buffer)
+                safe_bank = secure_filename(bank) or f"Bank_{index}"
+                zf.writestr(f"{index:02d}_{safe_bank}.docx", doc_buffer.getvalue())
+
+        zip_buffer.seek(0)
+        log_usage(
+            "generate_bulk_letters",
+            filename=f"{len(rows)} account(s) across {len(grouped)} bank(s)",
+        )
+        return send_file(
+            zip_buffer,
+            mimetype="application/zip",
+            as_attachment=True,
+            download_name=f"Bulk_Letters_{datetime.now().strftime('%d-%m-%Y')}.zip",
+        )
+
+    except Exception as e:
+        logger.exception(f"Error generating bulk letters: {e}")
+        return jsonify({"error": MSG_DOC_GENERATION_ERROR}), 500
+
+
+# ---------------------------------------------------------------------------
 # 10. Routes: case & officer administration
 # ---------------------------------------------------------------------------
 
@@ -7134,7 +7395,7 @@ def my_analytics():
 #  Enterprise feature routes
 # ═════════════════════════════════════════════════════════════════
 
-APP_VERSION = "3.0.0"
+APP_VERSION = "3.1.0"
 
 
 def _accessible_ack_nos():

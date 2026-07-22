@@ -54,6 +54,27 @@ def _msgbox(text, title="FundTrail"):
     print(f"{title}: {text}")
 
 
+_INSTALLER_MUTEX_NAMES = ("FundTrailAppMutex", "Global\\FundTrailAppMutex")
+_installer_mutex_handles = []
+
+
+def _claim_installer_mutex():
+    """Hold the named mutexes FundTrail.iss declares as AppMutex, so an upgrade
+    installer detects a running copy and offers to close it instead of failing on
+    a locked {app}\\FundTrail.exe. Windows-only; never fatal."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+
+        for name in _INSTALLER_MUTEX_NAMES:
+            handle = ctypes.windll.kernel32.CreateMutexW(None, False, name)
+            if handle:
+                _installer_mutex_handles.append(handle)
+    except Exception:
+        pass  # detection is a convenience; never block startup over it
+
+
 def _ensure_data_dir(path):
     """Create the data dir, surviving the two ways Windows makes this fail: a
     non-directory squatting on the name (stray file, broken junction, an entry
@@ -469,6 +490,10 @@ if __name__ == "__main__":
     # server process re-executes this exe, and freeze_support() diverts that re-entry
     # into the child target instead of opening a second window.
     multiprocessing.freeze_support()
+
+    # Held for the life of the process so an upgrade installer (FundTrail.iss
+    # AppMutex) can see this copy is running and close it before replacing {app}.
+    _claim_installer_mutex()
 
     # Fix: exe "Not Responding" — the server runs in its OWN PROCESS (not a thread),
     # so the window process's GIL is never held by pandas/openpyxl/PDF work.

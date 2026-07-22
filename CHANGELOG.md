@@ -3,6 +3,30 @@
 All notable changes to FundTrail are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions follow SemVer.
 
+## [3.1.0] — 2026-07-22
+
+### Added
+- **Bulk letter generation** — the Generate Letter modal gained a "Bulk from
+  Excel" mode beside the existing single/selected-account mode. The officer
+  uploads an account list (`SNO`, `BANK ACCOUNT`, `BANK NAME`, `IFSC`; blank
+  format downloadable from the modal) and gets back a ZIP with **one the applicable procedures.94
+  notice per bank**, accounts numbered 1..N inside each letter. New route
+  `POST /generate_bulk_letters`, new template `letter_template_bank_bulk.docx`.
+  - Needs no case: the list carries its own accounts, so nothing is read from or
+    written to the `Transaction` table and the workbook is never persisted.
+  - Rows with a blank bank fall back to the IFSC prefix rather than being dropped.
+  - Duplicate account/bank pairs collapse into one notice.
+  - Same upload hardening as `/upload_excel`: sanitised filename, extension check
+    and magic-byte sniff; rate-limited to 20 per hour.
+
+### Changed
+- **Installer upgrades in place (3.0 → 3.1)** — `FundTrail.iss` keeps its `AppId`
+  and adds `UsePreviousAppDir`, `AppMutex` + `CloseApplications` /
+  `RestartApplications`, so an upgrade no longer fails when the app is running,
+  and warns instead of silently downgrading. `run_exe.py` claims the matching
+  named mutex at startup.
+- `APP_VERSION` is now `3.1.0`.
+
 ## [3.0.0] — 2026-06-13
 
 ### Added
