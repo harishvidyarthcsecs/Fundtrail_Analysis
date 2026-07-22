@@ -63,9 +63,21 @@ function getTotalRepeatedAmount(txns) {
 
 // Fix: SonarCloud javascript:S3776 — the shared tree walk + account-name filter is
 // extracted so computeRepeatedAccounts/Details are each a simple aggregation pass.
+// A burst parent's real children are moved to _original_children when it is
+// collapsed behind a summary node, so a walk that only follows children/_children
+// cannot reach anything beneath a burst — which made every account under one
+// report "Account not found in the current graph".
 function pushChildNodes(stack, node) {
-  if (node.children) stack.push(...node.children);
-  if (node._children) stack.push(...node._children);
+  const seen = new Set();
+  [node.children, node._children, node._original_children].forEach(list => {
+    if (!list) return;
+    list.forEach(child => {
+      if (child && !seen.has(child)) {
+        seen.add(child);
+        stack.push(child);
+      }
+    });
+  });
 }
 
 function repeatableAccountName(node) {
@@ -133,9 +145,10 @@ function findPathToAccount(root, accountNumber) {
     const name = node?.data?.name ? String(node.data.name).trim() : '';
     if (name === target) return path;
 
+    // _original_children included: see pushChildNodes — accounts under a collapsed
+    // burst node are otherwise unreachable.
     const next = [];
-    if (node.children) next.push(...node.children);
-    if (node._children) next.push(...node._children);
+    pushChildNodes(next, node);
 
     next.forEach(child => stack.push({ node: child, path: [...path, child] }));
   }

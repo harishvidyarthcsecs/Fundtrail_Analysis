@@ -336,6 +336,10 @@ function renderHoldRows() {
     link.addEventListener('click', (e) => {
       e.preventDefault();
       const acc = link.dataset.accountNumber;
+      // Close the modal FIRST: expandHoldAccount redraws and highlights the node
+      // behind this overlay, so without this the link looked dead — and the
+      // "Account not found in the current graph" toast was hidden too.
+      if (typeof closeHoldModal === 'function') closeHoldModal();
       expandHoldAccount(acc);
     });
   });
@@ -621,9 +625,20 @@ function findAllPathsToAccount(root, accountNumber) {
       foundPaths.push(path);
     }
 
+    // _original_children included: a collapsed burst parent stores its real
+    // children there, so omitting it made every account beneath a burst report
+    // "Account not found in the current graph".
     const next = [];
-    if (node.children) next.push(...node.children);
-    if (node._children) next.push(...node._children);
+    const seen = new Set();
+    [node.children, node._children, node._original_children].forEach(list => {
+      if (!list) return;
+      list.forEach(child => {
+        if (child && !seen.has(child)) {
+          seen.add(child);
+          next.push(child);
+        }
+      });
+    });
     next.forEach(child => stack.push({ node: child, path: [...path, child] }));
   }
   return foundPaths;
@@ -694,8 +709,11 @@ function expandHoldPaths(root) {
     while (stack.length) {
       const n = stack.pop();
       if (n.data?.hold_info) holdNodes.push(n);
+      // _original_children included so hold nodes under a collapsed burst are
+      // found too (same gap that broke the Put-on-Hold account links).
       if (n.children) stack.push(...n.children);
       if (n._children) stack.push(...n._children);
+      if (n._original_children) stack.push(...n._original_children);
     }
     // For each hold node, expand only its ancestor chain (not its own subtree).
     holdNodes.forEach(h => {
