@@ -87,24 +87,6 @@
   </section>
 </div>
 
-<div class="grid-2 mb-6">
-  <!-- Bulk bank letters — needs no case, so it lives on the dashboard rather
-       than behind the case graph. -->
-  <section class="ds-card" aria-labelledby="bulkLettersTitle">
-    <div class="card-header"><h2 class="card-title" id="bulkLettersTitle">Bulk Bank Letters</h2></div>
-    <p class="text-sm">
-      Upload a list of suspect accounts and get one Records Request Noticeper bank, with the accounts
-      numbered inside each letter. No case required.
-    </p>
-    <div class="flex gap-2 mt-4 wrap">
-      <a class="btn btn-primary btn-sm" href="{{ url_for('bulk_letters') }}">Open Bulk Letters</a>
-      <a class="btn btn-secondary btn-sm" href="{{ url_for('static', filename='BULK_EXCEL_FORMAT.xlsx') }}"
-        download>Blank Excel format</a>
-    </div>
-    <p class="form-hint mt-4">Columns: SNO, BANK ACCOUNT, BANK NAME, IFSC.</p>
-  </section>
-</div>
-
 <div class="grid-2">
   <!-- Recent cases -->
   <section class="ds-card" aria-labelledby="recentCasesTitle">

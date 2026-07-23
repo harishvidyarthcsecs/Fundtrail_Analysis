@@ -5647,6 +5647,183 @@ def generate_bulk_letters():
 
 
 # ---------------------------------------------------------------------------
+# 9c. Routes: bulk Information Request Notice(appearance / questioning notices)
+#
+# Sibling of the s.94 bank-letter path above, but the s.35 notice is addressed to
+# a PERSON, so each Excel row (recipient + frozen account) produces one notice.
+# Paragraph-only template, so it reuses the placeholder helpers and needs no table
+# code. Like the bank letters, it is case-free and never persists the workbook.
+# ---------------------------------------------------------------------------
+
+NOTICE35_TEMPLATE_NAME = "letter_template_35_notice.docx"
+
+_NOTICE35_COL_VARIANTS = {
+    "name": ("NAME", "ACCUSED NAME", "RECIPIENT", "PERSON NAME"),
+    "son_of": ("S/O", "SON OF", "FATHER NAME", "GUARDIAN"),
+    "address": ("ADDRESS", "RESIDENTIAL ADDRESS", "FULL ADDRESS"),
+    "mobile": ("MOBILE", "MOBILE NO", "PHONE", "CONTACT NO"),
+    "bank": ("BANK NAME", "BANK"),
+    "account": ("ACCOUNT NO", "BANK ACCOUNT", "ACCOUNT NUMBER", "A/C NO"),
+    "ifsc": ("IFSC", "IFSC CODE"),
+    "Reference": ("Reference No", "Reference COMPLAINT NUMBER", "Reference NO"),
+}
+
+
+def _parse_notice35_rows(storage):
+    """Validate and parse the uploaded recipient list for s.35 notices.
+
+    Returns (rows, error_message); each row is a dict of the eight fields. Mirrors
+    the hardening in _parse_bulk_accounts (sanitised filename, extension check,
+    magic-byte sniff, in-memory only) but keeps the person fields, and produces one
+    notice per row (no grouping). Name and Account No are the required columns.
+    """
+    if storage is None or not storage.filename:
+        return [], "No file selected. Please choose a .xlsx or .xls workbook."
+
+    filename = secure_filename(storage.filename)
+    engine = _bulk_excel_engine(filename)
+    if engine is None:
+        return [], "Invalid file type. Only .xlsx and .xls workbooks are accepted."
+
+    payload = storage.read()
+    magic_ok = (engine == "openpyxl" and payload[:2] == b"PK") or (
+        engine == "xlrd" and payload[:4] == b"\xd0\xcf\x11\xe0"
+    )
+    if not magic_ok:
+        logger.warning("Rejected non-excel notice-35 upload (bad magic bytes): %s", filename)
+        return [], "That file is not a valid Excel workbook and was rejected."
+
+    try:
+        df = pd.read_excel(io.BytesIO(payload), engine=engine, dtype=str)
+    except Exception as exc:
+        logger.exception("Error reading notice-35 workbook: %s", exc)
+        return [], "Error reading the workbook. Please ensure it is a valid Excel file."
+
+    columns = list(df.columns)
+    resolved = {}
+    for field, variants in _NOTICE35_COL_VARIANTS.items():
+        match = find_column_by_variants(columns, variants[0], variants)
+        resolved[field] = match if match in columns else None
+    if not resolved["name"] or not resolved["account"]:
+        return [], (
+            "The workbook must have at least Name and Account No columns. Expected headers: "
+            "Name, S/o, Address, Mobile, Bank Name, Account No, IFSC, Reference No — "
+            "download the blank format and try again."
+        )
+
+    rows = []
+    for _, record in df.iterrows():
+        name = clean_str(record.get(resolved["name"]))
+        account = clean_str(record.get(resolved["account"]))
+        if not name and not account:
+            continue  # blank filler row
+        rows.append({
+            "name": name,
+            "son_of": clean_str(record.get(resolved["son_of"])) if resolved["son_of"] else "",
+            "address": clean_str(record.get(resolved["address"])) if resolved["address"] else "",
+            "mobile": clean_str(record.get(resolved["mobile"])) if resolved["mobile"] else "",
+            "bank": clean_str(record.get(resolved["bank"])) if resolved["bank"] else "",
+            "account": account,
+            "ifsc": clean_str(record.get(resolved["ifsc"])).upper() if resolved["ifsc"] else "",
+            "Reference": clean_str(record.get(resolved["Reference"])) if resolved["Reference"] else "",
+        })
+
+    if not rows:
+        return [], "No recipients found in the workbook."
+    return rows, None
+
+
+def _render_notice35(row, context):
+    """One s.35(3) notice for a single recipient, filled from the row + form context."""
+    template_path = resource_path(NOTICE35_TEMPLATE_NAME)
+    if not os.path.exists(template_path):
+        logger.error("Notice-35 template missing at %s", template_path)
+        return None
+
+    doc = Document(template_path)
+    mapping = {
+        "{{Cr_No}}": context["crime_no"],
+        "{{Acknowledgement No}}": context["Acknowledgement No"],
+        "{{Police_Station}}": context["police_station"],
+        "{{Report_DateTime}}": context["report_datetime"],
+        "{{IO_Name}}": context["officer_name"],
+        "{{IO_Designation}}": context["officer_designation"],
+        "{{IO_Contact}}": context["officer_phone"],
+        "{{Name}}": row["name"] or "________",
+        "{{SonOf}}": row["son_of"] or "________",
+        "{{Address}}": row["address"] or "________",
+        "{{Mobile}}": row["mobile"] or "________",
+        "{{Bank_Name}}": row["bank"] or "________",
+        "{{Account_No}}": row["account"] or "________",
+        "{{IFSC}}": row["ifsc"] or "________",
+        "{{Reference No}}": row["Reference"] or "________",
+    }
+    _replace_bulk_placeholders(doc, mapping)
+    return doc
+
+
+@app.route("/notice_35", methods=["GET"])
+@login_required
+def notice35():
+    """The s.35 appearance-notice workbench, reached from the sidebar."""
+    log_usage("view_notice_35")
+    return render_template("notice_35.html")
+
+
+@app.route("/generate_notice35", methods=["POST"])
+@login_required
+@limiter.limit("20 per hour")
+def generate_notice35():
+    """Build one Information Request Notice notice per recipient from an uploaded list, as a ZIP."""
+    try:
+        rows, parse_error = _parse_notice35_rows(request.files.get("excel_file"))
+        if parse_error:
+            return jsonify({"error": parse_error}), 400
+
+        # Reuse the officer-contact validator: it checks the phone under
+        # 'officer_phone' and skips email when none is supplied.
+        contact = {"officer_phone": (request.form.get("officer_phone") or "").strip()}
+        contact_error = _validate_officer_contact(contact)
+        if contact_error is not None:
+            return contact_error
+
+        today = datetime.now().strftime("%d-%m-%Y")
+        context = {
+            "crime_no": (request.form.get("crime_no") or "").strip() or DEFAULT_CRIME_NO,
+            "Acknowledgement No": (request.form.get("Acknowledgement No") or "").strip() or "________",
+            "police_station": (request.form.get("police_station") or "").strip() or "________",
+            "report_datetime": (request.form.get("report_datetime") or "").strip() or today,
+            "officer_name": (request.form.get("officer_name") or "").strip() or "________",
+            "officer_designation": (request.form.get("officer_designation") or "").strip() or "________",
+            "officer_phone": contact["officer_phone"] or "________",
+        }
+
+        zip_buffer = io.BytesIO()
+        with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+            for index, row in enumerate(rows, 1):
+                doc = _render_notice35(row, context)
+                if doc is None:
+                    return jsonify({"error": MSG_DOC_GENERATION_ERROR}), 500
+                doc_buffer = io.BytesIO()
+                doc.save(doc_buffer)
+                safe_name = secure_filename(row["name"]) or f"Recipient_{index}"
+                zf.writestr(f"{index:02d}_{safe_name}.docx", doc_buffer.getvalue())
+
+        zip_buffer.seek(0)
+        log_usage("generate_notice_35", filename=f"{len(rows)} notice(s)")
+        return send_file(
+            zip_buffer,
+            mimetype=MIME_ZIP,
+            as_attachment=True,
+            download_name=f"Notice_35_{datetime.now().strftime('%d-%m-%Y')}.zip",
+        )
+
+    except Exception as e:
+        logger.exception(f"Error generating s.35 notices: {e}")
+        return jsonify({"error": MSG_DOC_GENERATION_ERROR}), 500
+
+
+# ---------------------------------------------------------------------------
 # 10. Routes: case & officer administration
 # ---------------------------------------------------------------------------
 

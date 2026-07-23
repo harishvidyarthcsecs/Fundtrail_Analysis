@@ -1,0 +1,165 @@
+{% extends "_layout.html" %}
+{% block title %}Appearance Notice (s.35){% endblock %}
+
+{% block breadcrumbs %}
+<nav class="breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('index') }}">Dashboard</a><span class="sep">›</span>
+  <span class="current">Appearance Notice (s.35)</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<header class="page-header">
+  <div>
+    <h1>Appearance Notice (s.35)</h1>
+    <div class="sub">Information Request Notice — one notice per person, generated from a recipient list</div>
+  </div>
+  <a href="{{ url_for('static', filename='NOTICE_35_FORMAT.xlsx') }}" download class="btn btn-secondary">
+    Download blank format
+  </a>
+</header>
+
+<div class="alert mb-6">
+  This does not need a case. Fill the Excel with the recipients (one row = one accused person and their frozen
+  account), enter the case and officer details once below, and every row gets its own s.35 notice. The
+  form values apply to all notices; the per-person details come from the sheet.
+</div>
+
+<form id="notice35Form" enctype="multipart/form-data">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+
+  <div class="grid-2 mb-6">
+    <!-- Recipient list -->
+    <section class="ds-card" aria-labelledby="n35FileTitle">
+      <div class="card-header"><h2 class="card-title" id="n35FileTitle">Recipient List</h2></div>
+
+      <div class="form-group">
+        <label class="form-label" for="n35_excel_file">Excel file (.xlsx or .xls)</label>
+        <input class="form-input" type="file" id="n35_excel_file" name="excel_file" accept=".xlsx,.xls" required>
+      </div>
+      <p class="form-hint">Columns: <b>Name, S/o, Address, Mobile, Bank Name, Account No, IFSC, Reference No</b>.</p>
+
+      <div class="form-group mt-4">
+        <label class="form-label" for="report_datetime">Date &amp; time to report</label>
+        <input class="form-input" type="text" id="report_datetime"
+          placeholder="10:00 am on 25-07-2026" required>
+      </div>
+      <p class="form-hint">Typed exactly as it should read in the notice (date and time to appear).</p>
+    </section>
+
+    <!-- Case & officer block -->
+    <section class="ds-card" aria-labelledby="n35OfficerTitle">
+      <div class="card-header"><h2 class="card-title" id="n35OfficerTitle">Case &amp; Officer</h2></div>
+
+      <div class="grid-2">
+        <div class="form-group">
+          <label class="form-label" for="crime_no">Cr.No with section</label>
+          <input class="form-input" type="text" id="crime_no" placeholder="42/2025 u/s 318(4) BNS" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="Acknowledgement No">Acknowledgement No</label>
+          <input class="form-input" type="text" id="Acknowledgement No" required>
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="police_station">Police station name</label>
+        <input class="form-input" type="text" id="police_station" required>
+      </div>
+      <div class="grid-2">
+        <div class="form-group">
+          <label class="form-label" for="officer_name">IO name</label>
+          <input class="form-input" type="text" id="officer_name" required
+            value="{{ current_user.name if current_user.is_authenticated and current_user.name else '' }}">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="officer_designation">Designation</label>
+          <input class="form-input" type="text" id="officer_designation" required
+            value="{{ current_user.rank if current_user.is_authenticated and current_user.rank else '' }}">
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="officer_phone">Contact No</label>
+        <input class="form-input" type="text" id="officer_phone" placeholder="+91XXXXXXXXXX" required>
+      </div>
+    </section>
+  </div>
+
+  <button class="btn btn-primary" type="submit" id="n35GenerateBtn">Generate notices (ZIP)</button>
+  <span id="n35Status" class="form-hint" style="margin-left:12px"></span>
+</form>
+{% endblock %}
+
+{% block scripts %}
+<script nonce="{{ csp_nonce }}">
+  (function () {
+    const csrfToken = "{{ csrf_token() }}";
+    const form = document.getElementById('notice35Form');
+    const btn = document.getElementById('n35GenerateBtn');
+    const status = document.getElementById('n35Status');
+
+    form.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      if (!form.checkValidity()) { form.reportValidity(); return; }
+
+      const original = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = 'Generating…';
+      status.textContent = '';
+
+      try {
+        const fd = new FormData();
+        fd.append('excel_file', document.getElementById('n35_excel_file').files[0]);
+        ['crime_no', 'Acknowledgement No', 'police_station', 'report_datetime',
+          'officer_name', 'officer_designation', 'officer_phone']
+          .forEach(id => fd.append(id, document.getElementById(id).value));
+
+        const res = await fetch("{{ url_for('generate_notice35') }}", {
+          method: 'POST',
+          headers: { 'X-CSRFToken': csrfToken },
+          body: fd
+        });
+
+        if (!res.ok) {
+          let msg = res.statusText || 'Request failed';
+          try {
+            const j = await res.json();
+            msg = j.error || j.message || msg;
+          } catch (parseErr) {
+            // Body was not JSON (proxy error page, truncated response) — keep the
+            // status text and record why the richer message was unavailable.
+            console.debug('Notice-35 error body was not JSON:', parseErr);
+          }
+          status.textContent = msg;
+          alert(msg);
+          return;
+        }
+
+        let filename = 'Notice_35.zip';
+        const disposition = res.headers.get('Content-Disposition');
+        if (disposition && disposition.includes('attachment')) {
+          const m = /filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/.exec(disposition);
+          if (m && m[1]) filename = m[1].replace(/['"]/g, '');
+        }
+
+        const blob = await res.blob();
+        if (typeof saveBlobCompat === 'function') {
+          await saveBlobCompat(blob, filename);
+        } else {
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url; a.download = filename;
+          document.body.appendChild(a); a.click(); a.remove();
+          URL.revokeObjectURL(url);
+        }
+        status.textContent = `Downloaded ${filename}`;
+      } catch (err) {
+        console.error('Notice-35 generation failed', err);
+        alert('An error occurred while generating the notices: ' + (err && err.message ? err.message : err));
+      } finally {
+        btn.disabled = false;
+        btn.textContent = original;
+      }
+    });
+  })();
+</script>
+{% endblock %}

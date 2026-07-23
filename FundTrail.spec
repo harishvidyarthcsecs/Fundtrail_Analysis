@@ -21,6 +21,9 @@ datas = [
     # (main/static/BULK_EXCEL_FORMAT.xlsx) needs no entry — 'main/static' above
     # already ships the whole folder.
     ('main/letter_template_bank_bulk.docx', '.'),
+    # the applicable procedures.35(3) appearance notice used by the notice generator. The blank Excel
+    # format (main/static/NOTICE_35_FORMAT.xlsx) ships via 'main/static' above.
+    ('main/letter_template_35_notice.docx', '.'),
 ]
 # Packages that ship data files PyInstaller misses unless asked. openpyxl ships
 # theme/style XML that pd.read_excel() needs at runtime — without it the frozen

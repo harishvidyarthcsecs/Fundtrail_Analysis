@@ -6,6 +6,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); versions follow 
 ## [3.1.0] — 2026-07-22
 
 ### Added
+- **Appearance Notice (s.35) generator** — a second bulk tool that produces a
+  Information Request Noticeper recipient from an uploaded list. Each row carries the
+  person (Name, S/o, Address, Mobile) and their frozen account (Bank Name, Account
+  No, IFSC, Reference No); the Cr.No, Reference Ack, IO details, police station and
+  report date-time are entered once on the form and applied to every notice. New
+  route `POST /generate_notice35`, page `GET /notice_35`, template
+  `letter_template_35_notice.docx`, blank format `NOTICE_35_FORMAT.xlsx`. Reuses the
+  s.94 placeholder and upload-hardening helpers; case-free, workbook never persisted.
+- **Sidebar "Notices & Letters" section** — both bulk tools (Bank Letters s.94,
+  Appearance Notice s.35) now live in their own left-nav section for admin and
+  officer; the Bulk Bank Letters dashboard cards were removed.
 - **Bulk letter generation** — the Generate Letter modal gained a "Bulk from
   Excel" mode beside the existing single/selected-account mode. The officer
   uploads an account list (`SNO`, `BANK ACCOUNT`, `BANK NAME`, `IFSC`; blank
