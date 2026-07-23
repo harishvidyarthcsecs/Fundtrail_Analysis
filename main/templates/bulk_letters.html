@@ -31,13 +31,39 @@
   <div class="grid-2 mb-6">
     <!-- Account list -->
     <section class="ds-card" aria-labelledby="bulkFileTitle">
-      <div class="card-header"><h2 class="card-title" id="bulkFileTitle">Account List</h2></div>
+      <div class="card-header"><h2 class="card-title" id="bulkFileTitle">Accounts</h2></div>
 
-      <div class="form-group">
-        <label class="form-label" for="bulk_excel_file">Excel file (.xlsx or .xls)</label>
-        <input class="form-input" type="file" id="bulk_excel_file" name="excel_file" accept=".xlsx,.xls" required>
+      <!-- Bulk = Excel upload; Individual = type one account. -->
+      <div class="form-group" role="radiogroup" aria-label="Input mode">
+        <label style="margin-right:16px;"><input type="radio" name="mode" value="bulk" checked
+            id="blkModeBulk"> Bulk (Excel)</label>
+        <label><input type="radio" name="mode" value="individual" id="blkModeIndividual"> Individual</label>
       </div>
-      <p class="form-hint">Columns: <b>SNO</b>, <b>BANK ACCOUNT</b>, <b>BANK NAME</b>, <b>IFSC</b>.</p>
+
+      <div id="blkBulkOnly">
+        <div class="form-group">
+          <label class="form-label" for="bulk_excel_file">Excel file (.xlsx or .xls)</label>
+          <input class="form-input" type="file" id="bulk_excel_file" name="excel_file" accept=".xlsx,.xls" required>
+        </div>
+        <p class="form-hint">Columns: <b>SNO</b>, <b>BANK ACCOUNT</b>, <b>BANK NAME</b>, <b>IFSC</b>.</p>
+      </div>
+
+      <div id="blkIndividualOnly" style="display:none;">
+        <div class="form-group">
+          <label class="form-label" for="ind_account">Account No</label>
+          <input class="form-input" type="text" id="ind_account" data-required="1">
+        </div>
+        <div class="grid-2">
+          <div class="form-group">
+            <label class="form-label" for="ind_bank">Bank Name</label>
+            <input class="form-input" type="text" id="ind_bank">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="ind_ifsc">IFSC</label>
+            <input class="form-input" type="text" id="ind_ifsc">
+          </div>
+        </div>
+      </div>
 
       <div class="grid-2 mt-4">
         <div class="form-group">
@@ -102,6 +128,25 @@
     const form = document.getElementById('bulkLetterForm');
     const btn = document.getElementById('bulkGenerateBtn');
     const status = document.getElementById('bulkStatus');
+    const fileInput = document.getElementById('bulk_excel_file');
+    // The individual inputs -> the form field names generate_bulk_letters reads.
+    const IND_FIELDS = { ind_account: 'account', ind_bank: 'bank', ind_ifsc: 'ifsc' };
+
+    // Toggle the two blocks and move `required` to whichever inputs are visible —
+    // an HTML5 `required` on a hidden field would block form.checkValidity().
+    function setMode(mode) {
+      const individual = mode === 'individual';
+      document.getElementById('blkBulkOnly').style.display = individual ? 'none' : 'block';
+      document.getElementById('blkIndividualOnly').style.display = individual ? 'block' : 'none';
+      fileInput.required = !individual;
+      Object.keys(IND_FIELDS).forEach(id => {
+        const el = document.getElementById(id);
+        el.required = individual && el.dataset.required === '1';
+      });
+    }
+    document.getElementById('blkModeBulk').addEventListener('change', () => setMode('bulk'));
+    document.getElementById('blkModeIndividual').addEventListener('change', () => setMode('individual'));
+    setMode('bulk');
 
     // The .docx template prints dates as they arrive and the rest of FundTrail
     // writes dd-mm-yyyy into letters, so convert the native yyyy-mm-dd here.
@@ -129,8 +174,14 @@
       status.textContent = '';
 
       try {
+        const mode = document.querySelector('input[name="mode"]:checked').value;
         const fd = new FormData();
-        fd.append('excel_file', document.getElementById('bulk_excel_file').files[0]);
+        fd.append('mode', mode);
+        if (mode === 'individual') {
+          Object.entries(IND_FIELDS).forEach(([id, field]) => fd.append(field, document.getElementById(id).value));
+        } else {
+          fd.append('excel_file', fileInput.files[0]);
+        }
         ['officer_name', 'officer_designation', 'officer_phone', 'officer_email', 'crime_no']
           .forEach(id => fd.append(id, document.getElementById(id).value));
         ['letter_date', 'date_from', 'date_to']

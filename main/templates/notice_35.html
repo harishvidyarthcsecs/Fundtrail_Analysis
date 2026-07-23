@@ -31,13 +31,63 @@
   <div class="grid-2 mb-6">
     <!-- Recipient list -->
     <section class="ds-card" aria-labelledby="n35FileTitle">
-      <div class="card-header"><h2 class="card-title" id="n35FileTitle">Recipient List</h2></div>
+      <div class="card-header"><h2 class="card-title" id="n35FileTitle">Recipients</h2></div>
 
-      <div class="form-group">
-        <label class="form-label" for="n35_excel_file">Excel file (.xlsx or .xls)</label>
-        <input class="form-input" type="file" id="n35_excel_file" name="excel_file" accept=".xlsx,.xls" required>
+      <!-- Bulk = Excel upload; Individual = type one recipient. -->
+      <div class="form-group" role="radiogroup" aria-label="Input mode">
+        <label style="margin-right:16px;"><input type="radio" name="mode" value="bulk" checked
+            id="n35ModeBulk"> Bulk (Excel)</label>
+        <label><input type="radio" name="mode" value="individual" id="n35ModeIndividual"> Individual</label>
       </div>
-      <p class="form-hint">Columns: <b>Name, S/o, Address, Mobile, Bank Name, Account No, IFSC, Reference No</b>.</p>
+
+      <div id="n35BulkOnly">
+        <div class="form-group">
+          <label class="form-label" for="n35_excel_file">Excel file (.xlsx or .xls)</label>
+          <input class="form-input" type="file" id="n35_excel_file" name="excel_file" accept=".xlsx,.xls" required>
+        </div>
+        <p class="form-hint">Columns: <b>Name, S/o, Address, Mobile, Bank Name, Account No, IFSC, Reference No</b>.</p>
+      </div>
+
+      <div id="n35IndividualOnly" style="display:none;">
+        <div class="grid-2">
+          <div class="form-group">
+            <label class="form-label" for="ind_name">Name</label>
+            <input class="form-input" type="text" id="ind_name" data-required="1">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="ind_son_of">S/o</label>
+            <input class="form-input" type="text" id="ind_son_of">
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="ind_address">Address</label>
+          <input class="form-input" type="text" id="ind_address">
+        </div>
+        <div class="grid-2">
+          <div class="form-group">
+            <label class="form-label" for="ind_mobile">Mobile</label>
+            <input class="form-input" type="text" id="ind_mobile">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="ind_bank">Bank Name</label>
+            <input class="form-input" type="text" id="ind_bank">
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="form-group">
+            <label class="form-label" for="ind_account">Account No</label>
+            <input class="form-input" type="text" id="ind_account" data-required="1">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="ind_ifsc">IFSC</label>
+            <input class="form-input" type="text" id="ind_ifsc">
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="ind_Reference">Reference No</label>
+          <input class="form-input" type="text" id="ind_Reference">
+        </div>
+      </div>
 
       <div class="form-group mt-4">
         <label class="form-label" for="report_datetime">Date &amp; time to report</label>
@@ -96,6 +146,28 @@
     const form = document.getElementById('notice35Form');
     const btn = document.getElementById('n35GenerateBtn');
     const status = document.getElementById('n35Status');
+    const fileInput = document.getElementById('n35_excel_file');
+    // The 8 individual inputs -> the form field names the route reads.
+    const IND_FIELDS = {
+      ind_name: 'name', ind_son_of: 'son_of', ind_address: 'address', ind_mobile: 'mobile',
+      ind_bank: 'bank', ind_account: 'account', ind_ifsc: 'ifsc', ind_Reference: 'Reference'
+    };
+
+    // Toggle the two blocks and move `required` to whichever inputs are visible —
+    // an HTML5 `required` on a hidden field would block form.checkValidity().
+    function setMode(mode) {
+      const individual = mode === 'individual';
+      document.getElementById('n35BulkOnly').style.display = individual ? 'none' : 'block';
+      document.getElementById('n35IndividualOnly').style.display = individual ? 'block' : 'none';
+      fileInput.required = !individual;
+      Object.keys(IND_FIELDS).forEach(id => {
+        const el = document.getElementById(id);
+        el.required = individual && el.dataset.required === '1';
+      });
+    }
+    document.getElementById('n35ModeBulk').addEventListener('change', () => setMode('bulk'));
+    document.getElementById('n35ModeIndividual').addEventListener('change', () => setMode('individual'));
+    setMode('bulk');
 
     form.addEventListener('submit', async function (e) {
       e.preventDefault();
@@ -107,8 +179,14 @@
       status.textContent = '';
 
       try {
+        const mode = document.querySelector('input[name="mode"]:checked').value;
         const fd = new FormData();
-        fd.append('excel_file', document.getElementById('n35_excel_file').files[0]);
+        fd.append('mode', mode);
+        if (mode === 'individual') {
+          Object.entries(IND_FIELDS).forEach(([id, field]) => fd.append(field, document.getElementById(id).value));
+        } else {
+          fd.append('excel_file', fileInput.files[0]);
+        }
         ['crime_no', 'Acknowledgement No', 'police_station', 'report_datetime',
           'officer_name', 'officer_designation', 'officer_phone']
           .forEach(id => fd.append(id, document.getElementById(id).value));

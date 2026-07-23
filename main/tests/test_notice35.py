@@ -142,5 +142,28 @@ check("missing required columns -> 400", no_col.status_code == 400)
 if no_col.status_code == 400:
     check("error names the expected headers", "Account No" in json.loads(no_col.data).get("error", ""))
 
+print("\n[5] individual mode (typed, no file)")
+ind = dict(FORM)
+ind["mode"] = "individual"
+ind.update({"name": "Solo Suspect", "son_of": "P. Father", "address": "9 Test St, Madurai",
+            "mobile": "9000012345", "bank": "Axis Bank", "account": "91234567890123",
+            "ifsc": "UTIB0000123", "Reference": "55500011122233"})
+r = client.post("/generate_notice35", data=ind, content_type="multipart/form-data")
+check("individual POST succeeds", r.status_code == 200)
+if r.status_code == 200:
+    z = zipfile.ZipFile(io.BytesIO(r.data))
+    check("individual yields exactly one docx", len(z.namelist()) == 1)
+    t = "\n".join(p.text for p in Document(io.BytesIO(z.read(z.namelist()[0]))).paragraphs)
+    check("individual: no {{placeholder}} survives", not re.findall(r"\{\{[^}]*\}\}", t))
+    check("individual: typed name filled", "Solo Suspect" in t)
+    check("individual: typed account filled", "91234567890123" in t)
+    check("individual: typed Reference filled", "55500011122233" in t)
+
+miss = dict(FORM)
+miss["mode"] = "individual"
+miss["account"] = "123"  # name missing
+r2 = client.post("/generate_notice35", data=miss, content_type="multipart/form-data")
+check("individual missing Name -> 400", r2.status_code == 400)
+
 print("\n" + ("ALL PASS" if not FAILS else "FAILURES: " + ", ".join(FAILS)))
 sys.exit(1 if FAILS else 0)

@@ -5592,11 +5592,23 @@ def bulk_letters():
 @login_required
 @limiter.limit("20 per hour")
 def generate_bulk_letters():
-    """Build one bank notice per bank from an uploaded account list, as a ZIP."""
+    """Build one bank notice per bank, from an uploaded list (bulk) or one typed
+    account (individual). Individual mode is a single-row front door onto the same
+    grouping and render as bulk, so the letter output is identical."""
     try:
-        rows, parse_error = _parse_bulk_accounts(request.files.get("excel_file"))
-        if parse_error:
-            return jsonify({"error": parse_error}), 400
+        if (request.form.get("mode") or "bulk").strip().lower() == "individual":
+            account = (request.form.get("account") or "").strip()
+            if not account:
+                return jsonify({"error": "Account No is required."}), 400
+            rows = [{
+                "account": account,
+                "bank": (request.form.get("bank") or "").strip(),
+                "ifsc": (request.form.get("ifsc") or "").strip().upper(),
+            }]
+        else:
+            rows, parse_error = _parse_bulk_accounts(request.files.get("excel_file"))
+            if parse_error:
+                return jsonify({"error": parse_error}), 400
 
         data = {
             "officer_name": (request.form.get("officer_name") or "").strip(),
@@ -5774,11 +5786,29 @@ def notice35():
 @login_required
 @limiter.limit("20 per hour")
 def generate_notice35():
-    """Build one Information Request Notice notice per recipient from an uploaded list, as a ZIP."""
+    """Build one Information Request Notice notice per recipient, from an uploaded list (bulk) or
+    one typed recipient (individual). Individual mode is a single-row front door onto
+    the same render as bulk, so the notice output is identical."""
     try:
-        rows, parse_error = _parse_notice35_rows(request.files.get("excel_file"))
-        if parse_error:
-            return jsonify({"error": parse_error}), 400
+        if (request.form.get("mode") or "bulk").strip().lower() == "individual":
+            name = (request.form.get("name") or "").strip()
+            account = (request.form.get("account") or "").strip()
+            if not name or not account:
+                return jsonify({"error": "Name and Account No are required."}), 400
+            rows = [{
+                "name": name,
+                "son_of": (request.form.get("son_of") or "").strip(),
+                "address": (request.form.get("address") or "").strip(),
+                "mobile": (request.form.get("mobile") or "").strip(),
+                "bank": (request.form.get("bank") or "").strip(),
+                "account": account,
+                "ifsc": (request.form.get("ifsc") or "").strip().upper(),
+                "Reference": (request.form.get("Reference") or "").strip(),
+            }]
+        else:
+            rows, parse_error = _parse_notice35_rows(request.files.get("excel_file"))
+            if parse_error:
+                return jsonify({"error": parse_error}), 400
 
         # Reuse the officer-contact validator: it checks the phone under
         # 'officer_phone' and skips email when none is supplied.

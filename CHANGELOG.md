@@ -17,6 +17,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); versions follow 
 - **Sidebar "Notices & Letters" section** — both bulk tools (Bank Letters s.94,
   Appearance Notice s.35) now live in their own left-nav section for admin and
   officer; the Bulk Bank Letters dashboard cards were removed.
+- **Bulk / Individual toggle** on both generator pages — a radio switches each page
+  between the Excel upload (Bulk) and typed single-record inputs (Individual): the 3
+  account fields for s.94, the 8 recipient fields for s.35. Individual mode reuses the
+  same render path, so a single letter/notice is identical to a bulk one.
 - **Bulk letter generation** — the Generate Letter modal gained a "Bulk from
   Excel" mode beside the existing single/selected-account mode. The officer
   uploads an account list (`SNO`, `BANK ACCOUNT`, `BANK NAME`, `IFSC`; blank

@@ -167,5 +167,27 @@ if no_col.status_code == 400:
 empty = post_bulk(client, payload=make_workbook(rows=[]))
 check("empty account list reported as 400", empty.status_code == 400)
 
+print("\n[5] individual mode (typed, no file)")
+ind = dict(OFFICER)
+ind.update({"mode": "individual", "account": "91234567890123", "bank": "Axis Bank", "ifsc": "UTIB0000123"})
+r = client.post("/generate_bulk_letters", data=ind, content_type="multipart/form-data")
+check("individual POST succeeds", r.status_code == 200)
+if r.status_code == 200:
+    z = zipfile.ZipFile(io.BytesIO(r.data))
+    check("individual yields exactly one letter", len(z.namelist()) == 1)
+    tbl_doc = Document(io.BytesIO(z.read(z.namelist()[0])))
+    txt = "\n".join(p.text for p in tbl_doc.paragraphs)
+    for t in tbl_doc.tables:
+        for row in t.rows:
+            txt += "\n" + " | ".join(c.text for c in row.cells)
+    check("individual: no {{placeholder}} survives", not re.findall(r"\{\{[^}]*\}\}", txt))
+    check("individual: typed account filled", "91234567890123" in txt)
+    check("individual: typed bank addressee filled", "Axis Bank" in txt)
+
+miss = dict(OFFICER)
+miss["mode"] = "individual"  # account missing
+r2 = client.post("/generate_bulk_letters", data=miss, content_type="multipart/form-data")
+check("individual missing Account No -> 400", r2.status_code == 400)
+
 print("\n" + ("ALL PASS" if not FAILS else "FAILURES: " + ", ".join(FAILS)))
 sys.exit(1 if FAILS else 0)
