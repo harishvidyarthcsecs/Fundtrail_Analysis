@@ -19,12 +19,6 @@
   </a>
 </header>
 
-<div class="alert mb-6">
-  This does not need a case. Fill the Excel with the recipients (one row = one accused person and their frozen
-  account), enter the case and officer details once below, and every row gets its own s.35 notice. The
-  form values apply to all notices; the per-person details come from the sheet.
-</div>
-
 <form id="notice35Form" enctype="multipart/form-data">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
 
