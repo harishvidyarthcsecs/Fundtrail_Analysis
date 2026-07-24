@@ -67,16 +67,37 @@ if exist "dist\FundTrail\FundTrail.exe" (
         powershell -NoProfile -Command "try { Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile 'installer_assets\MicrosoftEdgeWebView2Setup.exe' } catch { exit 1 }" || echo WARNING: WebView2 bootstrapper download failed - the installer will skip the runtime check.
     )
 
-    REM The installer is compiled MANUALLY from FundTrail.iss - this script only
-    REM verifies the pieces are in place. No ISCC / winget auto-compile here.
+    REM Auto-compile the installer straight after the build, so FundTrail_Setup.exe
+    REM always wraps the exe that was JUST rebuilt above. This is the whole reason
+    REM "the installer shipped old features": the .iss had been compiled around a
+    REM stale dist. ISCC is located on PATH first, then the standard Inno Setup dirs.
+    REM Delayed expansion (!VAR!) is required — this runs inside a parenthesised block.
     if exist "FundTrail.iss" (
-        echo.
-        echo ============================================================
-        echo  NEXT STEP - build the shippable installer yourself:
-        echo    open FundTrail.iss in Inno Setup and press F9,
-        echo    or right-click FundTrail.iss and choose Compile.
-        echo  Output will be:  dist\FundTrail_Setup.exe
-        echo ============================================================
+        set "ISCC_EXE="
+        for /f "delims=" %%I in ('where ISCC 2^>nul') do if not defined ISCC_EXE set "ISCC_EXE=%%I"
+        if not defined ISCC_EXE if exist "%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe" set "ISCC_EXE=%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
+        if not defined ISCC_EXE if exist "%ProgramFiles%\Inno Setup 6\ISCC.exe" set "ISCC_EXE=%ProgramFiles%\Inno Setup 6\ISCC.exe"
+
+        if defined ISCC_EXE (
+            echo [%date% %time%] Compiling installer with "!ISCC_EXE!"...
+            "!ISCC_EXE!" "FundTrail.iss"
+            if exist "dist\FundTrail_Setup.exe" (
+                echo ============================================================
+                echo  Installer built:  dist\FundTrail_Setup.exe
+                echo ============================================================
+            ) else (
+                echo ERROR: ISCC ran but dist\FundTrail_Setup.exe was not produced -- scroll up for the compile error.
+            )
+        ) else (
+            echo.
+            echo ============================================================
+            echo  Inno Setup not found. Build the installer yourself:
+            echo    open FundTrail.iss in Inno Setup and press F9,
+            echo    or right-click FundTrail.iss and choose Compile.
+            echo  Or install it:  winget install --id JRSoftware.InnoSetup -e
+            echo  Output will be:  dist\FundTrail_Setup.exe
+            echo ============================================================
+        )
     ) else (
         echo ERROR: FundTrail.iss is missing from this folder - pull the latest code first.
     )
