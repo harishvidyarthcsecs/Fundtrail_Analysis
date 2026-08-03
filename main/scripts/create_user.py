@@ -92,7 +92,7 @@ def main():
         from app import app, secure_base
         from models import db, User
 
-    accounts = [("admin", "Admin"), ("officer", "Investigative Officer")]
+    accounts = [("admin", "Admin"), ("officer", "Analyst")]
     results = []
 
     with app.app_context():

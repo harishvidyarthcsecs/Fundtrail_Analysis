@@ -16,7 +16,7 @@ info, so the officer can see where the money went, freeze suspect accounts, and 
 official letters to banks.
 
 ## 2. What an officer actually does (the real workflow)
-1. **Log in** (Admin / Investigative Officer).
+1. **Log in** (Admin / Analyst).
 2. **Upload** the bank Excel file for a complaint (identified by an *Acknowledgement
    Number*, `ack_no`).
 3. The app **reads the Excel**, splits out money transfers, ATM/POS/cheque/AEPS
@@ -81,16 +81,16 @@ link; `layer` decides the depth.
 
 ## 7. Roles & access
 - **Admin** → everything: manage officers, all cases, analytics, logs.
-- **Investigative Officer** → upload, trace, hold, letters — but only **their own /
+- **Analyst** → upload, trace, hold, letters — but only **their own /
   unassigned** cases (`check_case_access` enforces this).
 
-*(The read-only Viewer role was removed — only Admin and Investigative Officer remain.)*
+*(The read-only Viewer role was removed — only Admin and Analyst remain.)*
 
 ## 8. Security model (short version)
 Login lockout + strong hashing (scrypt), CSRF on every form, role checks on every
 route, per-case access control (no peeking at others' cases), strict security headers
 + CSP, secret key from the environment (never hardcoded). Full status:
-[`SECURITY_FINDINGS.md`](SECURITY_FINDINGS.md).
+[`CODING_STANDARDS.md`](CODING_STANDARDS.md).
 
 ## 9. Where to be careful (so you don't break things)
 - `main/app.py` is **one big file (~3,500 lines)** — we're slowly splitting it into the
@@ -104,7 +104,7 @@ route, per-case access control (no peeking at others' cases), strict security he
 ## 10. How to start working on it
 1. Get it running (README §2).
 2. Log in, upload a sample Excel from the project's `uploads/` folder, view the graph.
-3. Pick one small task (see [`TASK_CHECKLIST.md`](TASK_CHECKLIST.md)), make a branch,
+3. Pick one small task, make a branch,
    change it, test, open a PR. Follow [`GIT_WORKFLOW.md`](GIT_WORKFLOW.md) and
    [`CODING_STANDARDS.md`](CODING_STANDARDS.md).
 

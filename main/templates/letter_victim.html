@@ -17,17 +17,17 @@
 </head>
 <body>
   <div class="header">
-    <h2>Investigating Organisation</h2>
+    <h2>{{ org_name }}</h2>
     <h3>Victim Account - Information Letter</h3>
   </div>
   <div class="meta">
     <div><b>Letter Date:</b> {{ letter_date }}</div>
-    <div><b>Officer Name:</b> {{ officer_name }}</div>
-    <div><b>Officer Designation:</b> {{ officer_designation }}</div>
-    <div><b>Officer Phone:</b> {{ officer_phone }}</div>
-    <div><b>Officer Email:</b> {{ officer_email }}</div>
-    <div><b>Crime No:</b> {{ crime_no }}</div>
-    <div><b>Acknowledgement No:</b> {{ Acknowledgement No }}</div>
+    <div><b>Officer Name:</b> {{ analyst_name }}</div>
+    <div><b>Officer Designation:</b> {{ analyst_designation }}</div>
+    <div><b>Officer Phone:</b> {{ analyst_phone }}</div>
+    <div><b>Officer Email:</b> {{ analyst_email }}</div>
+    <div><b>Case Ref:</b> {{ case_ref }}</div>
+    <div><b>Acknowledgement No:</b> {{ ack_ref }}</div>
   </div>
 
   <div class="content">
@@ -42,8 +42,8 @@
 
   <div class="footer">
     <p>Sincerely,</p>
-    <p><b>{{ officer_name }}</b></p>
-    <p>{{ officer_designation }}</p>
+    <p><b>{{ analyst_name }}</b></p>
+    <p>{{ analyst_designation }}</p>
   </div>
 </body>
 </html>

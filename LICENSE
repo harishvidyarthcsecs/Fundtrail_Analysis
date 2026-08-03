@@ -1,13 +1,17 @@
-PROPRIETARY — INTERNAL USE ONLY
+Copyright (c) 2026 Harish Vidyarth. All rights reserved.
 
-Copyright (c) 2026 Investigating Organisation.
+No permission is granted to copy, modify, merge, publish, distribute,
+sublicense, or sell this software or any portion of it. This repository is
+published for portfolio and academic review only. Reading the source is
+permitted; reuse of any kind is not.
 
-This software ("FundTrail") was developed for the internal use of the Sample State Investigating Organisation for financial-fraud fund-trail investigation. It processes
-sensitive case data and victim financial information.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, ACCURACY, AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHOR BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF, OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-No permission is granted to use, copy, modify, distribute, or host this
-software or any derivative outside the authorised deployment context of the
-Investigating Organisation, except with prior written authorisation.
-
-TODO: REVIEW — confirm the intended license/ownership wording with the
-department before any public distribution.
+The author accepts no responsibility for any use made of this code, for any
+decision taken on the basis of its output, or for any consequence of running
+it against real data. See DISCLAIMER.md.

@@ -14,7 +14,7 @@
     <h1>Appearance Notice (s.35)</h1>
     <div class="sub">Information Request Notice — one notice per person, generated from a recipient list</div>
   </div>
-  <a href="{{ url_for('static', filename='NOTICE_35_FORMAT.xlsx') }}" download class="btn btn-secondary">
+  <a href="{{ url_for('static', filename='NOTICE_FORMAT.xlsx') }}" download class="btn btn-secondary">
     Download blank format
   </a>
 </header>
@@ -78,8 +78,8 @@
           </div>
         </div>
         <div class="form-group">
-          <label class="form-label" for="ind_Reference">Reference No</label>
-          <input class="form-input" type="text" id="ind_Reference">
+          <label class="form-label" for="ind_reference">Reference No</label>
+          <input class="form-input" type="text" id="ind_reference">
         </div>
       </div>
 
@@ -97,33 +97,33 @@
 
       <div class="grid-2">
         <div class="form-group">
-          <label class="form-label" for="crime_no">Cr.No with section</label>
-          <input class="form-input" type="text" id="crime_no" placeholder="42/2025 u/s 318(4) BNS" required>
+          <label class="form-label" for="case_ref">Case reference</label>
+          <input class="form-input" type="text" id="case_ref" placeholder="CASE-42/2025" required>
         </div>
         <div class="form-group">
-          <label class="form-label" for="Acknowledgement No">Acknowledgement No</label>
-          <input class="form-input" type="text" id="Acknowledgement No" required>
+          <label class="form-label" for="ack_ref">Acknowledgement No</label>
+          <input class="form-input" type="text" id="ack_ref" required>
         </div>
       </div>
       <div class="form-group">
-        <label class="form-label" for="police_station">Police station name</label>
-        <input class="form-input" type="text" id="police_station" required>
+        <label class="form-label" for="unit">Unit name</label>
+        <input class="form-input" type="text" id="unit" required>
       </div>
       <div class="grid-2">
         <div class="form-group">
-          <label class="form-label" for="officer_name">IO name</label>
-          <input class="form-input" type="text" id="officer_name" required
+          <label class="form-label" for="analyst_name">IO name</label>
+          <input class="form-input" type="text" id="analyst_name" required
             value="{{ current_user.name if current_user.is_authenticated and current_user.name else '' }}">
         </div>
         <div class="form-group">
-          <label class="form-label" for="officer_designation">Designation</label>
-          <input class="form-input" type="text" id="officer_designation" required
+          <label class="form-label" for="analyst_designation">Designation</label>
+          <input class="form-input" type="text" id="analyst_designation" required
             value="{{ current_user.rank if current_user.is_authenticated and current_user.rank else '' }}">
         </div>
       </div>
       <div class="form-group">
-        <label class="form-label" for="officer_phone">Contact No</label>
-        <input class="form-input" type="text" id="officer_phone" placeholder="+91XXXXXXXXXX" required>
+        <label class="form-label" for="analyst_phone">Contact No</label>
+        <input class="form-input" type="text" id="analyst_phone" placeholder="+91XXXXXXXXXX" required>
       </div>
     </section>
   </div>
@@ -144,7 +144,7 @@
     // The 8 individual inputs -> the form field names the route reads.
     const IND_FIELDS = {
       ind_name: 'name', ind_son_of: 'son_of', ind_address: 'address', ind_mobile: 'mobile',
-      ind_bank: 'bank', ind_account: 'account', ind_ifsc: 'ifsc', ind_Reference: 'Reference'
+      ind_bank: 'bank', ind_account: 'account', ind_ifsc: 'ifsc', ind_reference: 'reference_no'
     };
 
     // Toggle the two blocks and move `required` to whichever inputs are visible —
@@ -181,8 +181,8 @@
         } else {
           fd.append('excel_file', fileInput.files[0]);
         }
-        ['crime_no', 'Acknowledgement No', 'police_station', 'report_datetime',
-          'officer_name', 'officer_designation', 'officer_phone']
+        ['case_ref', 'ack_ref', 'unit', 'report_datetime',
+          'analyst_name', 'analyst_designation', 'analyst_phone']
           .forEach(id => fd.append(id, document.getElementById(id).value));
 
         const res = await fetch("{{ url_for('generate_notice35') }}", {

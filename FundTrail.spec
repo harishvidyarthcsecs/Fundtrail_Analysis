@@ -17,12 +17,12 @@ datas = [
     ('main/IFSC_CODES.pkl.gz', '.'),  # gzipped (9.9 MB vs 37.6 MB plain) — ifsc_utils prefers .gz
     ('main/letter_template_suspect_accounts.docx', '.'),
     ('main/letter_template_victim_account.docx', '.'),
-    # the applicable procedures.94 notice used by bulk letter generation. The blank Excel format
+    # Records Request Notice used by bulk letter generation. The blank Excel format
     # (main/static/BULK_EXCEL_FORMAT.xlsx) needs no entry — 'main/static' above
     # already ships the whole folder.
     ('main/letter_template_bank_bulk.docx', '.'),
-    # the applicable procedures.35(3) appearance notice used by the notice generator. The blank Excel
-    # format (main/static/NOTICE_35_FORMAT.xlsx) ships via 'main/static' above.
+    # Information Request Notice used by the notice generator. The blank Excel
+    # format (main/static/NOTICE_FORMAT.xlsx) ships via 'main/static' above.
     ('main/letter_template_35_notice.docx', '.'),
 ]
 # Packages that ship data files PyInstaller misses unless asked. openpyxl ships

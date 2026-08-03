@@ -946,7 +946,7 @@
   <!-- Header -->
   <header class="dashboard-header">
     <div class="logo-area">
-      <img src="{{ url_for('static', filename='org_logo.png') }}" alt="TN Logo" class="logo-small">
+      <img src="{{ url_for('static', filename='org_logo.png') }}" alt="Organisation logo" class="logo-small">
       <div>
         <h2 style="margin: 0;">Fund Flow Graph - Ack No: {{ ack_no }}</h2>
         <h3 style="margin: 5px 0 0 0; font-size: 18px; color: #fbbf24;">Amount Lost : {{ layer_1_total }}</h3>
@@ -1218,24 +1218,24 @@
             </div>
           </div>
           <div style="display:flex; gap:12px; flex-wrap:wrap;">
-            <label style="flex:1; min-width:220px;">Officer Name<br><input id="officer_name" name="officer_name"
+            <label style="flex:1; min-width:220px;">Officer Name<br><input id="analyst_name" name="analyst_name"
                 value="{{ current_user.name if current_user.is_authenticated and current_user.name else '' }}" required
                 style="width:100%; padding:8px; margin-top:6px;"></label>
-            <label style="flex:1; min-width:220px;">Officer Designation<br><input id="officer_designation"
-                name="officer_designation"
+            <label style="flex:1; min-width:220px;">Officer Designation<br><input id="analyst_designation"
+                name="analyst_designation"
                 value="{{ current_user.rank if current_user.is_authenticated and current_user.rank else '' }}" required
                 style="width:100%; padding:8px; margin-top:6px;"></label>
-            <label style="flex:1; min-width:220px;">Officer Phone<br><input id="officer_phone" name="officer_phone"
+            <label style="flex:1; min-width:220px;">Officer Phone<br><input id="analyst_phone" name="analyst_phone"
                 required style="width:100%; padding:8px; margin-top:6px;"></label>
-            <label style="flex:1; min-width:220px;">Officer Email<br><input id="officer_email" name="officer_email"
+            <label style="flex:1; min-width:220px;">Officer Email<br><input id="analyst_email" name="analyst_email"
                 value="{{ current_user.email if current_user.is_authenticated and current_user.email else '' }}"
                 required style="width:100%; padding:8px; margin-top:6px;"></label>
             <label style="flex:1; min-width:220px;">Letter Date<br><input type="date" id="letter_date"
                 name="letter_date" required style="width:100%; padding:8px; margin-top:6px;"></label>
-            <label style="flex:1; min-width:220px;">Crime No with Section<br><input id="crime_no" name="crime_no"
+            <label style="flex:1; min-width:220px;">Case reference<br><input id="case_ref" name="case_ref"
                 required style="width:100%; padding:8px; margin-top:6px;"></label>
-            <label style="flex:1 1 100%; min-width:300px;">Acknowledgement No<br><input id="Acknowledgement No"
-                name="Acknowledgement No" value="{{ ack_no }}" required
+            <label style="flex:1 1 100%; min-width:300px;">Acknowledgement No<br><input id="ack_ref"
+                name="ack_ref" value="{{ ack_no }}" required
                 style="width:100%; padding:8px; margin-top:6px;"></label>
             <label style="flex:1 1 100%; min-width:300px;">Disputed Amount (Optional Override)<br><input id="disputed_amount" 
                 name="disputed_amount" type="number" step="0.01" placeholder="Leave blank to use calculated amount"
@@ -1689,14 +1689,14 @@
       const common = {
         ack_no: ackNo,
         letter_type: type,
-        officer_name: (document.getElementById('officer_name') || {}).value || '',
-        officer_designation: (document.getElementById('officer_designation') || {}).value || '',
-        officer_phone: (document.getElementById('officer_phone') || {}).value || '',
-        officer_email: (document.getElementById('officer_email') || {}).value || '',
+        analyst_name: (document.getElementById('analyst_name') || {}).value || '',
+        analyst_designation: (document.getElementById('analyst_designation') || {}).value || '',
+        analyst_phone: (document.getElementById('analyst_phone') || {}).value || '',
+        analyst_email: (document.getElementById('analyst_email') || {}).value || '',
         // format date to DD-MM-YYYY for template
         letter_date: formatToDDMMYYYY((document.getElementById('letter_date') || {}).value || ''),
-        crime_no: (document.getElementById('crime_no') || {}).value || '',
-        Acknowledgement No: (document.getElementById('Acknowledgement No') || {}).value || '',
+        case_ref: (document.getElementById('case_ref') || {}).value || '',
+        ack_ref: (document.getElementById('ack_ref') || {}).value || '',
         disputed_amount: (document.getElementById('disputed_amount') || {}).value || ''
       };
 
@@ -1776,7 +1776,7 @@
       const typeSel = document.getElementById('letter_type_select');
       if (typeSel) typeSel.value = type || 'suspect';
       // Prefill ack no
-      document.getElementById('Acknowledgement No').value = ackNo || '';
+      document.getElementById('ack_ref').value = ackNo || '';
       // Prefill date to today if empty (format YYYY-MM-DD for type=date)
       const dateInput = document.getElementById('letter_date');
       if (dateInput && !dateInput.value) {
@@ -1824,13 +1824,13 @@
           letter_type: document.getElementById('letter_type_select').value,
           is_poh: document.getElementById('is_poh').value === 'true',
           is_l1_grouped: document.getElementById('is_l1_grouped').value === 'true',
-          officer_name: document.getElementById('officer_name').value,
-          officer_designation: document.getElementById('officer_designation').value,
-          officer_phone: document.getElementById('officer_phone').value,
-          officer_email: document.getElementById('officer_email').value,
+          analyst_name: document.getElementById('analyst_name').value,
+          analyst_designation: document.getElementById('analyst_designation').value,
+          analyst_phone: document.getElementById('analyst_phone').value,
+          analyst_email: document.getElementById('analyst_email').value,
           letter_date: formatToDDMMYYYY(document.getElementById('letter_date').value),
-          crime_no: document.getElementById('crime_no').value,
-          Acknowledgement No: document.getElementById('Acknowledgement No').value,
+          case_ref: document.getElementById('case_ref').value,
+          ack_ref: document.getElementById('ack_ref').value,
           disputed_amount: document.getElementById('disputed_amount').value
         };
 

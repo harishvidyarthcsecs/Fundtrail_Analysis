@@ -22,7 +22,7 @@
 
 #define MyAppName "FundTrail"
 #define MyAppVersion "3.1"
-#define MyAppPublisher "Investigating Organisation"
+#define MyAppPublisher "FundTrail"
 #define MyAppExeName "FundTrail.exe"
 
 [Setup]

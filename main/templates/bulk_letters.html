@@ -83,30 +83,30 @@
       <div class="card-header"><h2 class="card-title" id="bulkOfficerTitle">Investigating Officer</h2></div>
 
       <div class="form-group">
-        <label class="form-label" for="officer_name">Officer name</label>
-        <input class="form-input" type="text" id="officer_name" required
+        <label class="form-label" for="analyst_name">Officer name</label>
+        <input class="form-input" type="text" id="analyst_name" required
           value="{{ current_user.name if current_user.is_authenticated and current_user.name else '' }}">
       </div>
       <div class="form-group">
-        <label class="form-label" for="officer_designation">Designation</label>
-        <input class="form-input" type="text" id="officer_designation" required
+        <label class="form-label" for="analyst_designation">Designation</label>
+        <input class="form-input" type="text" id="analyst_designation" required
           value="{{ current_user.rank if current_user.is_authenticated and current_user.rank else '' }}">
       </div>
       <div class="grid-2">
         <div class="form-group">
-          <label class="form-label" for="officer_phone">Phone</label>
-          <input class="form-input" type="text" id="officer_phone" placeholder="+91XXXXXXXXXX" required>
+          <label class="form-label" for="analyst_phone">Phone</label>
+          <input class="form-input" type="text" id="analyst_phone" placeholder="+91XXXXXXXXXX" required>
         </div>
         <div class="form-group">
-          <label class="form-label" for="officer_email">Email</label>
-          <input class="form-input" type="email" id="officer_email" required
+          <label class="form-label" for="analyst_email">Email</label>
+          <input class="form-input" type="email" id="analyst_email" required
             value="{{ current_user.email if current_user.is_authenticated and current_user.email else '' }}">
         </div>
       </div>
       <div class="grid-2">
         <div class="form-group">
-          <label class="form-label" for="crime_no">Crime No with section</label>
-          <input class="form-input" type="text" id="crime_no" placeholder="12/2026 u/s 318(4) BNS" required>
+          <label class="form-label" for="case_ref">Case reference</label>
+          <input class="form-input" type="text" id="case_ref" placeholder="CASE-12/2026" required>
         </div>
         <div class="form-group">
           <label class="form-label" for="letter_date">Letter date</label>
@@ -182,7 +182,7 @@
         } else {
           fd.append('excel_file', fileInput.files[0]);
         }
-        ['officer_name', 'officer_designation', 'officer_phone', 'officer_email', 'crime_no']
+        ['analyst_name', 'analyst_designation', 'analyst_phone', 'analyst_email', 'case_ref']
           .forEach(id => fd.append(id, document.getElementById(id).value));
         ['letter_date', 'date_from', 'date_to']
           .forEach(id => fd.append(id, toDDMMYYYY(document.getElementById(id).value)));

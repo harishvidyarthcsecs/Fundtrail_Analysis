@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>financial-fraud Portal Login</title>
+  <title>FundTrail — Sign in</title>
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='img/fundtrail_icon.png') }}?v=1.0">
   <style nonce="{{ csp_nonce }}">
     /* Fix: WebView2/Chromium draws its own password reveal/autofill icons —
@@ -111,8 +111,8 @@
     <!-- Brand panel -->
     <aside class="brand">
       <div class="brand-top">
-        <img src="{{ url_for('static', filename='org_logo.png') }}" alt="Investigating Organisation Logo">
-        <div class="org">Investigating Organisation<small>Investigating Organisation</small></div>
+        <img src="{{ url_for('static', filename='org_logo.png') }}" alt="Organisation logo">
+        <div class="org">FundTrail<small>Transaction Trail Analysis</small></div>
       </div>
       <div class="brand-mid">
         <span class="wordmark">FundTrail</span>
@@ -157,7 +157,7 @@
               <select name="role" id="roleSelect" required>
                 <option value="">Select role</option>
                 <option value="Admin">Admin</option>
-                <option value="Investigative Officer">Investigative Officer</option>
+                <option value="Analyst">Analyst</option>
               </select>
               <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
             </div>
@@ -197,7 +197,7 @@
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
             Secure session
           </span>
-          &nbsp;&middot;&nbsp; Authorised personnel only &middot; Investigating Organisation
+          &nbsp;&middot;&nbsp; Authorised personnel only
         </div>
 
         {# Dev-only hint (Phase 3 item 4): visible ONLY when Flask runs in debug

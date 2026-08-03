@@ -20,7 +20,7 @@
   <section class="ds-card">
     <div class="card-header"><h2 class="card-title">1 · Upload the bank file</h2></div>
     <p>When a complaint arrives, you receive an Excel file of bank transactions (the
-      Reference "complete trail" export). Drag it onto the upload box on your
+      a "complete trail" export). Drag it onto the upload box on your
       <a href="{{ url_for('index') if session.get('role') != 'Admin' else url_for('admin_dashboard') }}">Dashboard</a>.
       FundTrail reads every layer of transfers and registers the case under its
       acknowledgement (ACK) number. You can drop several files at once.</p>

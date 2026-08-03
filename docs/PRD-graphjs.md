@@ -5,7 +5,7 @@
 **Lifetime delta:** 1,759 → 1,944 lines · `+318 / -133` across 5 commits.
 
 ## 1. Purpose
-Render an interactive directed fund-flow tree for a financial-fraud case (ACK no): victim → layered
+Render an interactive directed fund-flow tree for a case (ACK no): reporting party → layered
 beneficiary accounts → ATM/cheque cash-outs, with per-node investigative detail, put-on-hold /
 refund tracking, repeated-account detection, letter generation, and a government-style PDF export.
 It is the investigator's primary visual tool; all data is rendered client-side from `/graph_data`,

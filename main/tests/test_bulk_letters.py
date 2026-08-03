@@ -37,11 +37,11 @@ FAILS = []
 # Three banks, plus one blank-bank row and one exact duplicate.
 BANKS = [("State Bank of India", "SBIN0001234", 12), ("HDFC Bank", "HDFC0000567", 8), ("ICICI Bank", "ICIC0000890", 5)]
 OFFICER = {
-    "officer_name": "Test Officer",
-    "officer_designation": "Analyst",
-    "officer_phone": "+919876543210",
-    "officer_email": "officer@example.gov.in",
-    "crime_no": "12/2026 u/s 318(4) BNS",
+    "analyst_name": "Test Officer",
+    "analyst_designation": "Analyst",
+    "analyst_phone": "+919876543210",
+    "analyst_email": "analyst@example.com",
+    "case_ref": "CASE-12/2026",
     "letter_date": "22-07-2026",
     "date_from": "01-01-2026",
     "date_to": "22-07-2026",
@@ -87,7 +87,7 @@ with app.app_context():
     db.create_all()
     user = User.query.filter_by(username="bulk_io").first()
     if not user:
-        user = User(username="bulk_io", role="Investigative Officer")
+        user = User(username="bulk_io", role="Analyst")
         user.set_password("Passw0rd!123")
         db.session.add(user)
         db.session.commit()
@@ -102,7 +102,7 @@ client = app.test_client()
 with client.session_transaction() as sess:
     sess["_user_id"] = user_id
     sess["username"] = "bulk_io"
-    sess["role"] = "Investigative Officer"
+    sess["role"] = "Analyst"
 
 print("\n[2] parsing & grouping (unit)")
 rows, err = _parse_bulk_accounts(
@@ -141,7 +141,7 @@ if resp.status_code == 200:
                 text += "\n" + " | ".join(c.text for c in row.cells)
 
         check("no {{placeholder}} survives substitution", not re.findall(r"\{\{[^}]*\}\}", text))
-        check("officer name substituted", OFFICER["officer_name"] in text)
+        check("officer name substituted", OFFICER["analyst_name"] in text)
         check("bank addressee substituted", "State Bank of India" in text)
         check("statement date range substituted", OFFICER["date_from"] in text and OFFICER["date_to"] in text)
 

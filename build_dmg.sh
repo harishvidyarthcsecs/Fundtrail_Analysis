@@ -25,7 +25,7 @@ BINDIR="dist/${APP_NAME}"          # one-dir PyInstaller output folder
 BIN="$BINDIR/${APP_NAME}"          # the launcher executable inside it
 APP="dist/${APP_NAME}.app"
 DMG="dist/${APP_NAME}.dmg"
-ICON_SRC="main/static/logo.png"
+ICON_SRC="main/static/img/fundtrail_icon.png"
 ICON_DEST="dist/FundTrail.icns"
 
 [[ -f "$BIN" ]] || { echo "ERROR: $BIN not found. Run ./build_exe.sh first." >&2; exit 1; }

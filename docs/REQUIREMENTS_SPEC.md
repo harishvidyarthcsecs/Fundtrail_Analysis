@@ -1,17 +1,17 @@
 # FundTrail — Requirements & Specification
 
 **Task #30 (Notion content).** Paste this into Notion as the project spec. It pairs
-with `TASK_CHECKLIST.md` (the task board) and `PROJECT_BRIEFING.md` (the deep dive).
+with `ARCHITECTURE.md` and `HOW_IT_WORKS.md`.
 
 ## 1. Purpose
-A tool for Investigating Organisation investigators to trace stolen-money trails
+A tool for financial-fraud analysts to trace stolen-money trails
 from bank transaction data, visualise fund flow, and generate official bank letters.
 
 ## 2. Users & roles
 | Role | Capabilities |
 |------|--------------|
 | Admin | Manage officers, view all cases, analytics, audit logs |
-| Investigative Officer | Upload data, trace funds, hold accounts, generate letters |
+| Analyst | Upload data, trace funds, hold accounts, generate letters |
 
 ## 3. Functional requirements
 - **FR-1** Authenticate users with strong hashing, lockout, forced password change.
@@ -44,4 +44,4 @@ microservices. These don't fit an offline single-machine tool.
 ## 7. Open questions for the mentor
 SQLite vs MySQL in production · offline vs hosted · is the sample data real (PII) ·
 canonical codebase · definition of "done" for retest · password policy for defaults.
-(See `PROJECT_BRIEFING.md` §8.)
+(See `ARCHITECTURE.md`.)

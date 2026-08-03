@@ -19,7 +19,7 @@
 - **DB access** only through SQLAlchemy ORM (parameterised). No f-string SQL.
 - **Untrusted input** (uploads, form fields) is validated and sanitised at the edge.
 
-## Security invariants (must never regress — see SECURITY_FINDINGS.md)
+## Security invariants (must never regress)
 - `@login_required` on every non-public route; `@admin_required` on admin routes.
 - `check_case_access(ack_no)` on every case-scoped route (IDOR guard).
 - Keep CSRF on; keep the cell sanitiser on every Excel sheet; keep SRI/CSP.
@@ -30,7 +30,7 @@
 - CSS: use the shared design tokens/components (task #16/#17), no inline styles.
 
 ## Commits
-- Small, focused, present-tense subject: `fix: restore SECRET_KEY guard (SEC-REF)`.
+- Small, focused, present-tense subject: `fix: restore the SECRET_KEY guard`.
 - Reference the task/finding ID where relevant.
 
 ## Definition of Done (per task)

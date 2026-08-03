@@ -35,7 +35,7 @@
 
 ## Trust boundaries
 - **Browser ↔ app:** all state-changing routes need a valid session + CSRF token.
-  Role checks are server-side (never UI-only) — see retest SEC-REF/SEC-REF.
+  Role checks are server-side, never UI-only.
 - **App ↔ DB:** parameterised via SQLAlchemy ORM (no raw SQL string-building).
 - **Excel upload:** untrusted input → validated extension, size cap (`MAX_ROWS`),
   cell sanitisation against formula injection (`sanitize_cell`).
@@ -49,7 +49,7 @@
 ## Why it's structured for offline use
 Single Flask process + embedded SQLite + bundled IFSC dataset → packageable as a
 self-contained `.exe` per machine (no server, no network). This is why **SQLite,
-not MySQL**, is the right default (see `PROJECT_BRIEFING.md`).
+not MySQL**, is the right default.
 
 ## Target architecture (the refactor, task #12)
 Collapse the monolith into the existing `app/` package (blueprints already exist for

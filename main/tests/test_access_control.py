@@ -78,8 +78,8 @@ with app.app_context():
         return u
 
     mkuser("admin", "Admin", "AdminPass@2026!")
-    a = mkuser("off_a", "Investigative Officer", "OffaPass@2026!")
-    b = mkuser("off_b", "Investigative Officer", "OffbPass@2026!")
+    a = mkuser("off_a", "Analyst", "OffaPass@2026!")
+    b = mkuser("off_b", "Analyst", "OffbPass@2026!")
     db.session.commit()
     A_ID, B_ID = a.id, b.id
 
@@ -104,8 +104,8 @@ with app.app_context():
 
 admin_c, a_c, b_c = app.test_client(), app.test_client(), app.test_client()
 login(admin_c, "Admin", "admin", "AdminPass@2026!")
-login(a_c, "Investigative Officer", "off_a", "OffaPass@2026!")
-login(b_c, "Investigative Officer", "off_b", "OffbPass@2026!")
+login(a_c, "Analyst", "off_a", "OffaPass@2026!")
+login(b_c, "Analyst", "off_b", "OffbPass@2026!")
 
 print("\n── Per-officer isolation ──")
 check("owner A can read own case", a_c.get("/graph_data/CASE-A").status_code == 200)

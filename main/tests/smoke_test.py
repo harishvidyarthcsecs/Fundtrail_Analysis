@@ -30,7 +30,7 @@ HOME_URL = "/home"
 ADMIN_DASHBOARD_URL = "/admin_dashboard"
 SUBMIT_OFFICER_URL = "/submit_officer"
 FORGOT_PASSWORD_URL = "/forgot_password"
-ROLE_IO = "Investigative Officer"
+ROLE_IO = "Analyst"
 TEMP_PASSWORD = "TempPass@2026!"  # NOSONAR test fixture, not a real credential
 RESET_PASSWORD = "ResetPass@2027!"  # NOSONAR test fixture, not a real credential
 

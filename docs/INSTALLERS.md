@@ -44,7 +44,7 @@ in place. Do not add an `[UninstallDelete]` entry for the data folder.
 ### Optional branded installer icon
 ```
 # from a real .ico (e.g. produced by an image tool or Pillow):
-python -c "from PIL import Image; Image.open('main/static/logo.png').save('installer_icon.ico', sizes=[(256,256),(128,128),(64,64),(32,32),(16,16)])"
+python -c "from PIL import Image; Image.open('main/static/img/fundtrail_icon.png').save('installer_icon.ico', sizes=[(256,256),(128,128),(64,64),(32,32),(16,16)])"
 ```
 Then uncomment `SetupIconFile=installer_icon.ico` in `FundTrail.iss`.
 

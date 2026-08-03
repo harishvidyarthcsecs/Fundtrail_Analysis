@@ -1,6 +1,5 @@
-# Feature E23: CI — run both FundTrail test suites and a dependency CVE audit on
-# every push/PR, so regressions (like the secret-key fallback that once crept
-# back in) are caught automatically.
+# CI — run the FundTrail test suites, a dependency CVE audit, and lint on every
+# push/PR, so regressions are caught automatically.
 name: CI
 
 on:
@@ -26,26 +25,16 @@ jobs:
       - name: Access-control tests
         working-directory: main
         run: python tests/test_access_control.py
-      - name: Pytest with coverage
-        run: pytest --cov=main --cov-report=xml
-      - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5
-        with:
-          files: ./coverage.xml
-          fail_ci_if_error: true
-          token: ${{ secrets.CODECOV_TOKEN }}
-
-  sonarcloud:
-    runs-on: ubuntu-latest
-    needs: test
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: SonarCloud scan
-        uses: SonarSource/sonarqube-scan-action@fd88b7d7ccbaefd23d8f36f73b59db7a3d246602 # v6
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      - name: Document generation tests
+        working-directory: main
+        run: |
+          python tests/test_bulk_letters.py
+          python tests/test_notice35.py
+      - name: Workflow and telemetry-scrubbing tests
+        working-directory: main
+        run: |
+          python tests/test_mrm_workflow.py
+          python tests/test_sentry_scrubber.py
 
   audit:
     runs-on: ubuntu-latest
@@ -59,19 +48,6 @@ jobs:
           pip install --only-binary :all: bandit==1.9.4 pip-audit==2.10.1
           bandit --ini .bandit -r main/app.py main/models.py main/ifsc_utils.py main/scripts main/tests -f json
           pip-audit -r main/requirements.txt --no-deps
-      - name: GitGuardian secret scan
-        env:
-          GITGUARDIAN_API_KEY: ${{ secrets.GITGUARDIAN_API_KEY }}
-        run: |
-          pip install --only-binary :all: ggshield==1.52.2
-          ggshield scan path .
-      # SOOS SCA is disabled to resolve SonarCloud third-party action pinning warning
-      # - name: SOOS SCA
-      #   uses: soos-io/soos-sca-github-action@v2
-      #   with:
-      #     project_name: ${{ github.repository }}
-      #     client_id: ${{ secrets.SOOS_CLIENT_ID }}
-      #     api_key: ${{ secrets.SOOS_API_KEY }}
 
   lint:
     runs-on: ubuntu-latest

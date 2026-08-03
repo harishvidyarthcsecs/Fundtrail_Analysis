@@ -8,7 +8,7 @@
 ║                                                                   ║
 ║  NEVER run this against a production database. Real deployments  ║
 ║  must use main/scripts/create_user.py, which generates random    ║
-║  per-machine passwords (internal review finding SEC-REF).                 ║
+║  per-machine passwords.                                          ║
 ╚══════════════════════════════════════════════════════════════════╝
 
 Usage:  python dev_seed.py          (from the project root)
@@ -32,7 +32,7 @@ os.environ.setdefault("SECRET_KEY", secrets.token_hex(32))
 os.environ.setdefault("SESSION_COOKIE_INSECURE", "true")
 
 # Guardrail: a configured DATABASE_URL means a real (possibly shared/production)
-# database. Known passwords there would recreate internal review finding SEC-REF.
+# database. Known passwords there would be a critical vulnerability.
 if os.environ.get("DATABASE_URL"):
     print("ERROR: DATABASE_URL is set — this looks like a real deployment, not a dev clone.")
     print("       dev_seed.py only runs against the local SQLite dev database.")
@@ -49,7 +49,7 @@ from models import db, User  # noqa: E402
 # special) — the policy is never weakened, even for dev accounts.
 DEV_ACCOUNTS = [
     ("Admin", "admin", "Admin@123456"),
-    ("Investigative Officer", "officer1", "Officer@123456"),
+    ("Analyst", "officer1", "Officer@123456"),
 ]
 
 
@@ -104,7 +104,7 @@ def main():
     print(f"╚{'═' * w_role}╩{'═' * w_user}╩{'═' * w_pass}╝")
     for _role, username, _password, status in rows:
         print(f"  - {username}: {status}")
-    print("\nLog in at http://127.0.0.1:5050 — see CREDENTIALS.md for details.")
+    print("\nLog in at http://127.0.0.1:5050 with one of the accounts above.")
     print("REMINDER: development only. Production setups use scripts/create_user.py.")
 
 

@@ -41,7 +41,7 @@ A = `@admin_required`/Admin-only, P = public.)
 
 ## Review notes (business logic)
 - **Case access** is enforced by `check_case_access(ack_no)` on every `<ack_no>`
-  route (IDOR guard, retest SEC-REF). Verify it wraps *all* analysis routes after the
+  route (object-ownership guard). Verify it wraps *all* analysis routes after the
   refactor — easy to miss one when moving code.
 - **`/upload_excel`** holds the most logic (~500 lines) and the Excel bug — first
   candidate to extract into a service class during the SOLID refactor (#12).

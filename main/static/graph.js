@@ -393,10 +393,8 @@ async function resolveRepeatLocations(matchingNodes) {
     const info = await fetchBranchInfo(ifsc);
     const state = info?.STATE || 'Unknown';
     const district = info?.DISTRICT || '';
-    let locStr = state;
-    if (state.toLowerCase().includes('Sample State') || state.toLowerCase().includes('Sample State')) {
-      locStr = district?.trim() ? `Sample State (${district.trim()})` : 'Sample State';
-    }
+    // Show the district alongside the state whenever the IFSC record carries one.
+    const locStr = district?.trim() ? `${state} (${district.trim()})` : state;
     if (locStr && !locations.includes(locStr)) {
       locations.push(locStr);
     }

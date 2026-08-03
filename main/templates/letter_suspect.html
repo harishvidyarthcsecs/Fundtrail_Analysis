@@ -30,27 +30,27 @@
   <div class="container">
     <div class="top-row">
       <div class="officer-block">
-        <p><strong>{{ officer_name or '<Name>' }}</strong></p>
-        <p>{{ officer_designation or '<Rank>' }}</p>
-        <p>Investigating Organisation,</p>
-        <p>Mobile: {{ officer_phone or '<Phone>' }}</p>
-        <p>E-mail: {{ officer_email or '<email id>' }}</p>
+        <p><strong>{{ analyst_name or '<Name>' }}</strong></p>
+        <p>{{ analyst_designation or '<Rank>' }}</p>
+        <p>{{ org_name }}</p>
+        <p>Mobile: {{ analyst_phone or '<Phone>' }}</p>
+        <p>E-mail: {{ analyst_email or '<email id>' }}</p>
       </div>
       <div class="right-block">
         <img src="{{ url_for('static', filename='org_logo.png') }}" alt="logo" class="logo">
-        <p class="small">Organisation Address,<br>Organisation Address<br>Sample State, India.</p>
+        <p class="small">{{ org_address }}</p>
         <p><strong>Dated: {{ letter_date }}</strong></p>
       </div>
     </div>
 
-    <h1 class="title">INVESTIGATING ORGANISATION<br><span style="font-size:12px;">(Notice U/s 94 &amp; 106 the applicable procedure)</span></h1>
+    <h1 class="title">{{ org_name }}<br><span style="font-size:12px;">(Records Request Notice)</span></h1>
 
     <p>To,<br><strong>The Nodal Officer,</strong><br>&lt;Bank Name&gt;</p>
 
-    <p class="subject">Sub: Required Details &amp; Debit Freeze request reg.<br>Ref: {{ crime_no or '<Cr.No>' }}, Reference ACK. No. {{ Acknowledgement No or '<Acknowledgement no>' }}</p>
+    <p class="subject">Sub: Required Details &amp; Debit Freeze request reg.<br>Ref: {{ case_ref or '<Case Ref>' }}, Acknowledgement No. {{ ack_ref or '<Acknowledgement no>' }}</p>
 
     <div class="content">
-    <p style="font-family: 'Bookman Old Style', serif; font-size: 16px;">I am the investigating officer of the case mentioned in the subject. In this case, the victim has lost {{ layer_1_total or 'amount(s)' }}. Of the amount lost, partial amounts has been sent to the account mentioned below. Request you to provide the required details to proceed with the further investigation.</p>
+    <p style="font-family: 'Bookman Old Style', serif; font-size: 16px;">I am the analyst assigned to the case mentioned in the subject. In this case, the reporting party has lost {{ layer_1_total or 'amount(s)' }}. Of the amount lost, partial amounts were transferred to the account mentioned below. Request you to provide the required details to proceed with the analysis.</p>
 
     <h3>( {{ layer_label }} ) Suspect Account Txn Details<br><span style="font-size:13px; font-weight:normal;">(Total Layer 1 Amount: {{ layer_1_total }})</span></h3>
     <table class="txn">
@@ -95,9 +95,8 @@
   </div>
 
   <div class="signature">
-    <p>{{ officer_designation or '<Rank>' }},</p>
-    <p>Investigating Organisation,</p>
-    <p>Investigating Organisation, Chennai.</p>
+    <p>{{ analyst_designation or '<Rank>' }},</p>
+    <p>{{ org_name }}</p>
   </div>
 </body>
 </html>

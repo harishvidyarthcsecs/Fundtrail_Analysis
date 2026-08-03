@@ -46,8 +46,8 @@ Categories=Utility;
 EOF
 
 # Copy the icon
-cp main/static/logo.png "$APPDIR/fundtrail.png"
-cp main/static/logo.png "$APPDIR/usr/share/icons/hicolor/256x256/apps/fundtrail.png"
+cp main/static/img/fundtrail_icon.png "$APPDIR/fundtrail.png"
+cp main/static/img/fundtrail_icon.png "$APPDIR/usr/share/icons/hicolor/256x256/apps/fundtrail.png"
 
 # AppImage requires a symlink to the .desktop file and icon at the root of AppDir
 ln -s "FundTrail.desktop" "$APPDIR/FundTrail.desktop" 2>/dev/null || true

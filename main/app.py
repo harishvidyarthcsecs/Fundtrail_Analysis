@@ -1,4 +1,4 @@
-"""FundTrail — financial-fraud fund-trail tracking for the TN Investigating Organisation.
+"""FundTrail — a generic financial transaction trail analysis framework.
 
 Single-module Flask application. Sections, in order:
 
@@ -11,7 +11,7 @@ Single-module Flask application. Sections, in order:
      7. Routes: dashboards & Excel upload
      8. Routes: fund-trail graph & transaction views
      9. Routes: KYC, hold/refund & letter generation
-    10. Routes: case & officer administration
+    10. Routes: case & analyst administration
     11. Error handlers
     12. Routes: reports, analytics & exports
     13. Routes: search, case workflow & health
@@ -100,7 +100,7 @@ from models import (
     User,
     db,
 )
-from sqlalchemy import and_, desc, func, inspect, or_, text
+from sqlalchemy import and_, desc, false, func, inspect, or_, text
 from sqlalchemy.orm import defer
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -149,9 +149,9 @@ from xhtml2pdf import pisa
 # ---------------------------------------------------------------------------
 INITIAL_CREDENTIALS_FILENAME = "INITIAL_CREDENTIALS.txt"
 STATE_ANDHRA_PRADESH = "Andhra Pradesh"
-STATE_TAMIL_NADU = "Sample State"
+STATE_TAMIL_NADU = "Tamil Nadu"
 STATE_ANDAMAN_NICOBAR = "Andaman and Nicobar Islands"
-ROLE_INVESTIGATIVE_OFFICER = "Investigative Officer"
+ROLE_INVESTIGATIVE_OFFICER = "Analyst"
 STATUS_PARTIALLY_REFUNDED = "Partially Refunded"
 DATETIME_DISPLAY_FORMAT = "%d %b %Y, %H:%M"
 DDL_VARCHAR_100 = "VARCHAR(100)"
@@ -171,7 +171,7 @@ MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 MIME_ZIP = "application/zip"
 EXT_XLSX = ".xlsx"
 # Placeholder printed when the officer left the crime number blank.
-DEFAULT_CRIME_NO = "<Cr.No>"
+DEFAULT_CASE_REF = "<Case Ref>"
 # OOXML tag that marks a table row as a header repeated on every page.
 TAG_TBL_HEADER = "w:tblHeader"
 COL_TRANSACTION_ID_UTR_NUMBER = "Transaction Id / UTR Number"
@@ -528,6 +528,20 @@ def inject_csp_nonce():
     return {"csp_nonce": getattr(g, "csp_nonce", "")}
 
 
+# Deployment identity used on generated letters and notices. Both default to
+# neutral placeholders — this repository ships no real organisation's name,
+# address, or emblem. Set ORG_NAME / ORG_ADDRESS in the environment (and drop
+# your own static/org_logo.png in) to brand a deployment.
+ORG_NAME = os.environ.get("ORG_NAME", "").strip() or "Investigating Organisation"
+ORG_ADDRESS = os.environ.get("ORG_ADDRESS", "").strip() or "Organisation Address"
+
+
+@app.context_processor
+def inject_org_identity():
+    """Make the deployment's own name/address available to every template."""
+    return {"org_name": ORG_NAME, "org_address": ORG_ADDRESS}
+
+
 @app.after_request
 def set_security_headers(response):
     """Add security headers to all responses"""
@@ -659,7 +673,7 @@ DISTRICT_TO_STATE = {
 # and replace this file, then restart the app.
 
 # India has exactly 28 States + 8 Union Territories (36 total). IFSC/transaction data
-# carries dirty variants ("TN", "Sample State", "ORISSA", blanks). We normalise every state
+# carries dirty variants ("TN", "TamilNadu", "ORISSA", blanks). We normalise every state
 # value to one canonical UPPERCASE name so the analytics distinct-state count never
 # exceeds 36. Order of application: value.upper().strip() -> STATE_NORMALISE lookup ->
 # canonical if present in CANONICAL_STATES, else the cleaned value (logged as unrecognised).
@@ -669,7 +683,7 @@ DISTRICT_TO_STATE = {
 _ANDHRA_PRADESH = "ANDHRA PRADESH"
 _HIMACHAL_PRADESH = "HIMACHAL PRADESH"
 _MADHYA_PRADESH = "MADHYA PRADESH"
-_TAMIL_NADU = "Sample State"
+_TAMIL_NADU = "TAMIL NADU"
 _UTTAR_PRADESH = "UTTAR PRADESH"
 _WEST_BENGAL = "WEST BENGAL"
 _ANDAMAN_NICOBAR = "ANDAMAN AND NICOBAR ISLANDS"
@@ -689,7 +703,7 @@ CANONICAL_STATES = {
 }
 
 STATE_NORMALISE = {
-    "TN": _TAMIL_NADU, "Sample State": _TAMIL_NADU,
+    "TN": _TAMIL_NADU, "TAMILNADU": _TAMIL_NADU,
     "MH": "MAHARASHTRA", "MAHA": "MAHARASHTRA",
     "AP": _ANDHRA_PRADESH, "ANDHRAPRADESH": _ANDHRA_PRADESH,
     "KA": "KARNATAKA", "KARNATKA": "KARNATAKA",
@@ -773,6 +787,24 @@ def normalise_state(raw):
     return s
 
 
+def _resolve_home_state():
+    """The deployment's own state, for the district-level breakdown.
+
+    Set HOME_STATE in the environment to any of the 36 canonical names (or a
+    variant STATE_NORMALISE understands, e.g. "TN"). Leave it unset and the
+    district breakdown is simply empty — every state then reports as a total in
+    the state-level breakdown instead.
+    """
+    raw = os.environ.get("HOME_STATE", "").strip()
+    if not raw:
+        return ""
+    canon = normalise_state(raw)
+    return canon if canon in CANONICAL_STATES else ""
+
+
+HOME_STATE = _resolve_home_state()
+
+
 def normalise_city(raw):
     """Upper/stripped city (district proxy). NULL/blank -> 'UNKNOWN'."""
     if raw is None:
@@ -836,7 +868,7 @@ def check_case_access(ack_no):
         )
         abort(403)
 
-    # Investigative Officer: only cases they uploaded or were explicitly assigned.
+    # Analyst: only cases they uploaded or were explicitly assigned.
     # Every upload now creates a Complaint row (upload_excel + backfill_complaints),
     # so a missing or unmatched row always means "not your case".
     if complaint and (complaint.uploaded_by == current_user.id or complaint.assigned_to == current_user.id):
@@ -1045,7 +1077,7 @@ def _cases_q():
 
 
 def _officers_q():
-    """Return a scoped User base-query for Investigative Officers visible to the current admin.
+    """Return a scoped User base-query for Analysts visible to the current admin.
 
     - SuperAdmin  → all officers across every admin group
     - Admin       → only officers whose admin_id points to them
@@ -1779,7 +1811,7 @@ with app.app_context():
         _threading.Thread(target=_run_startup_backfills, name="startup-backfill", daemon=True).start()
 
 
-VIEW_ONLY_ROLES = set()  # Viewer (read-only) role removed — only Admin & Investigative Officer
+VIEW_ONLY_ROLES = set()  # Viewer (read-only) role removed — only Admin & Analyst
 
 
 # ---------------------------------------------------------------------------
@@ -4691,8 +4723,8 @@ def get_layer_1_total(ack_no):
 def generate_letter():
     """Generate a letter (HTML) from a template and provided details.
     Expects JSON with keys: ack_no, account_number, letter_type ('suspect'|'victim'),
-    and officer details: officer_name, officer_designation, officer_phone, officer_email,
-    letter_date, crime_no, Acknowledgement No
+    and officer details: analyst_name, analyst_designation, analyst_phone, analyst_email,
+    letter_date, case_ref, ack_ref
     Returns rendered HTML for client to open/print.
     """
     # AuthZ (Bug #2 / IDOR): require login AND that the user may access this case.
@@ -4709,13 +4741,13 @@ def generate_letter():
         context = {
             "ack_no": ack_no,
             "account_number": account_number,
-            "officer_name": data.get("officer_name", ""),
-            "officer_designation": data.get("officer_designation", ""),
-            "officer_phone": data.get("officer_phone", ""),
-            "officer_email": data.get("officer_email", ""),
+            "analyst_name": data.get("analyst_name", ""),
+            "analyst_designation": data.get("analyst_designation", ""),
+            "analyst_phone": data.get("analyst_phone", ""),
+            "analyst_email": data.get("analyst_email", ""),
             "letter_date": data.get("letter_date", datetime.now().strftime("%d-%m-%Y")),
-            "crime_no": data.get("crime_no", ""),
-            "Acknowledgement No": data.get("Acknowledgement No", ack_no or ""),
+            "case_ref": data.get("case_ref", ""),
+            "ack_ref": data.get("ack_ref", ack_no or ""),
             "layer_label": "Unknown layer",
             "layer_1_total": format_indian_currency(get_layer_1_total(ack_no)),
         }
@@ -4757,13 +4789,13 @@ def generate_letter_pdf():
         context = {
             "ack_no": ack_no,
             "account_number": account_number,
-            "officer_name": data.get("officer_name", ""),
-            "officer_designation": data.get("officer_designation", ""),
-            "officer_phone": data.get("officer_phone", ""),
-            "officer_email": data.get("officer_email", ""),
+            "analyst_name": data.get("analyst_name", ""),
+            "analyst_designation": data.get("analyst_designation", ""),
+            "analyst_phone": data.get("analyst_phone", ""),
+            "analyst_email": data.get("analyst_email", ""),
             "letter_date": data.get("letter_date", datetime.now().strftime("%d-%m-%Y")),
-            "crime_no": data.get("crime_no", ""),
-            "Acknowledgement No": data.get("Acknowledgement No", ack_no or ""),
+            "case_ref": data.get("case_ref", ""),
+            "ack_ref": data.get("ack_ref", ack_no or ""),
             "layer_1_total": format_indian_currency(get_layer_1_total(ack_no)),
         }
 
@@ -4797,7 +4829,7 @@ def generate_letter_pdf():
             return jsonify({"error": "PDF generation failed"}), 500
 
         # Create folder and save file
-        folder_name = context["Acknowledgement No"] or "Unknown_ACK"
+        folder_name = context["ack_ref"] or "Unknown_ACK"
         # Clean folder name to be safe
         folder_name = secure_filename(folder_name)
 
@@ -4839,13 +4871,13 @@ def _validate_officer_contact(data):
     """Validate the officer's contact details before they are written into an
     official letter to a bank. A malformed email or phone in a legal notice is
     not acceptable, so reject bad input (when provided) and normalise the phone
-    (in place on data['officer_phone']). Returns an error tuple or None."""
-    _officer_email = (data.get("officer_email") or "").strip()
-    _officer_phone_raw = (data.get("officer_phone") or "").strip()
-    if _officer_email and not _plausible_email(_officer_email):
+    (in place on data['analyst_phone']). Returns an error tuple or None."""
+    _analyst_email = (data.get("analyst_email") or "").strip()
+    _analyst_phone_raw = (data.get("analyst_phone") or "").strip()
+    if _analyst_email and not _plausible_email(_analyst_email):
         return jsonify({"error": "Please enter a valid email address for the officer."}), 400
-    if _officer_phone_raw and _officer_phone_raw != "<Phone>":
-        _phone_digits = re.sub(r"[\s\-()]", "", _officer_phone_raw)
+    if _analyst_phone_raw and _analyst_phone_raw != "<Phone>":
+        _phone_digits = re.sub(r"[\s\-()]", "", _analyst_phone_raw)
         # Accept a bare 10-digit number by auto-prefixing +91, so a valid number
         # typed without the country code (or with spaces/dashes) isn't rejected.
         if re.match(r"^[6-9]\d{9}$", _phone_digits):
@@ -4854,7 +4886,7 @@ def _validate_officer_contact(data):
             return jsonify(
                 {"error": "Please enter a valid 10-digit mobile number (optionally prefixed with +91)."}
             ), 400
-        data["officer_phone"] = _phone_digits  # clean, normalised number flows into the letter
+        data["analyst_phone"] = _phone_digits  # clean, normalised number flows into the letter
     return None
 
 
@@ -5057,6 +5089,7 @@ class _LetterDocxBatch:
 
     def _replacements(self, facts):
         return {
+            "{{Org_Name}}": ORG_NAME,
             "<Bank Name>": facts["bank"],
             "<amount lost>": f"{facts['amount_lost']:,.2f}",
             "<total amount>": f"{facts['amount_lost']:,.2f}",
@@ -5070,12 +5103,12 @@ class _LetterDocxBatch:
             "< layer >": facts["layer_label"],
             "<transaction date - 6 months>": facts["date_minus_6"],
             "<from date>": facts["from_date"],
-            "<Rank>": self.context["officer_designation"],
-            "<Name>": self.context["officer_name"],
-            "<Phno>": self.context["officer_phone"],
-            "<email id>": self.context["officer_email"],
-            DEFAULT_CRIME_NO: self.context["crime_no"],
-            "<Acknowledgement no>": self.context["Acknowledgement No"],
+            "<Rank>": self.context["analyst_designation"],
+            "<Name>": self.context["analyst_name"],
+            "<Phno>": self.context["analyst_phone"],
+            "<email id>": self.context["analyst_email"],
+            DEFAULT_CASE_REF: self.context["case_ref"],
+            "<Acknowledgement no>": self.context["ack_ref"],
             "<Account No>": facts["account"],
             "<To Date>": self.context["letter_date"],
             "<current date>": self.context["letter_date"],
@@ -5106,8 +5139,8 @@ class _LetterDocxBatch:
                         self._replace_in_paragraph(paragraph, replacements)
 
     def _rewrite_intro(self, doc):
-        target_text_start = "I am the investigating officer"
-        new_paragraph_text = f"I am the investigating officer of the case mentioned in the subject. In this case, the victim has lost {self.formatted_l1_total}. Of the amount lost, partial amounts has been sent to the account mentioned below. Request you to provide the required details to proceed with the further investigation."
+        target_text_start = "I am the analyst assigned"
+        new_paragraph_text = f"I am the analyst assigned to the case mentioned in the subject. In this case, the reporting party has lost {self.formatted_l1_total}. Of the amount lost, partial amounts were transferred to the account mentioned below. Request you to provide the required details to proceed with the analysis."
         for p in doc.paragraphs:
             if p.text.strip().startswith(target_text_start):
                 p.clear()
@@ -5318,13 +5351,13 @@ def generate_letter_docx():
         # Collect details
         context = {
             "ack_no": ack_no,
-            "officer_name": data.get("officer_name", "<Name>"),
-            "officer_designation": data.get("officer_designation", "<Rank>"),
-            "officer_phone": data.get("officer_phone", "<Phone>"),
-            "officer_email": data.get("officer_email", "<email id>"),
+            "analyst_name": data.get("analyst_name", "<Name>"),
+            "analyst_designation": data.get("analyst_designation", "<Rank>"),
+            "analyst_phone": data.get("analyst_phone", "<Phone>"),
+            "analyst_email": data.get("analyst_email", "<email id>"),
             "letter_date": data.get("letter_date", datetime.now().strftime("%d-%m-%Y")),
-            "crime_no": data.get("crime_no", DEFAULT_CRIME_NO),
-            "Acknowledgement No": data.get("Acknowledgement No", ack_no or "<Acknowledgement no>"),
+            "case_ref": data.get("case_ref", DEFAULT_CASE_REF),
+            "ack_ref": data.get("ack_ref", ack_no or "<Acknowledgement no>"),
         }
 
         # Layer 1 Total (Common for all letters in this ACK)
@@ -5377,7 +5410,7 @@ def generate_letter_docx():
 #
 # Unlike /generate_letter_docx above, this path is NOT tied to a case: the
 # officer uploads a plain account list (SNO / BANK ACCOUNT / BANK NAME / IFSC)
-# and gets back one the applicable procedures.94 notice per bank. Nothing is read from or written
+# and gets back one Records Request Notice per bank. Nothing is read from or written
 # to the Transaction table, and the workbook is never persisted to disk.
 # ---------------------------------------------------------------------------
 
@@ -5393,7 +5426,7 @@ _BULK_COL_VARIANTS = {
 
 
 def _coalesce_runs_for_placeholders(paragraph):
-    """Word splits '{{Officer_Name}}' across runs ('{{', 'Officer_Name', '}}'),
+    """Word splits '{{Analyst_Name}}' across runs ('{{', 'Analyst_Name', '}}'),
     which defeats run-level replacement. Merge the paragraph's runs into the
     first one so the whole token is visible to a single .replace().
 
@@ -5435,12 +5468,13 @@ def _replace_bulk_placeholders(doc, mapping):
 
 def _bulk_placeholders(context):
     return {
-        "{{Officer_Name}}": context["officer_name"],
-        "{{Officer_Designation}}": context["officer_designation"],
-        "{{Officer_Phone}}": context["officer_phone"],
-        "{{Officer_Email}}": context["officer_email"],
+        "{{Org_Name}}": ORG_NAME,
+        "{{Analyst_Name}}": context["analyst_name"],
+        "{{Analyst_Designation}}": context["analyst_designation"],
+        "{{Analyst_Phone}}": context["analyst_phone"],
+        "{{Analyst_Email}}": context["analyst_email"],
         "{{Letter_Date}}": context["letter_date"],
-        "{{Crime_No_with_Section}}": context["crime_no"],
+        "{{Case_Ref}}": context["case_ref"],
         "{{Date_From}}": context["date_from"],
         "{{Date_To}}": context["date_to"],
         "{{Bank}}": context["bank"],
@@ -5538,7 +5572,7 @@ def _group_accounts_by_bank(rows):
 
 
 def _render_bulk_letter(bank, rows, context):
-    """One the applicable procedures.94 notice for a single bank, with its accounts numbered 1..N."""
+    """One Records Request Notice for a single bank, with its accounts numbered 1..N."""
     template_path = resource_path(BULK_TEMPLATE_NAME)
     if not os.path.exists(template_path):
         logger.error("Bulk letter template missing at %s", template_path)
@@ -5611,10 +5645,10 @@ def generate_bulk_letters():
                 return jsonify({"error": parse_error}), 400
 
         data = {
-            "officer_name": (request.form.get("officer_name") or "").strip(),
-            "officer_designation": (request.form.get("officer_designation") or "").strip(),
-            "officer_phone": (request.form.get("officer_phone") or "").strip(),
-            "officer_email": (request.form.get("officer_email") or "").strip(),
+            "analyst_name": (request.form.get("analyst_name") or "").strip(),
+            "analyst_designation": (request.form.get("analyst_designation") or "").strip(),
+            "analyst_phone": (request.form.get("analyst_phone") or "").strip(),
+            "analyst_email": (request.form.get("analyst_email") or "").strip(),
         }
         contact_error = _validate_officer_contact(data)
         if contact_error is not None:
@@ -5624,7 +5658,7 @@ def generate_bulk_letters():
         context = {
             **data,
             "letter_date": (request.form.get("letter_date") or "").strip() or today,
-            "crime_no": (request.form.get("crime_no") or "").strip() or DEFAULT_CRIME_NO,
+            "case_ref": (request.form.get("case_ref") or "").strip() or DEFAULT_CASE_REF,
             "date_from": (request.form.get("date_from") or "").strip() or "<From Date>",
             "date_to": (request.form.get("date_to") or "").strip() or today,
         }
@@ -5659,9 +5693,9 @@ def generate_bulk_letters():
 
 
 # ---------------------------------------------------------------------------
-# 9c. Routes: bulk Information Request Notice(appearance / questioning notices)
+# 9c. Routes: bulk Information Request Notices (addressed to account holders)
 #
-# Sibling of the s.94 bank-letter path above, but the s.35 notice is addressed to
+# Sibling of the bank-letter path above, but this notice is addressed to
 # a PERSON, so each Excel row (recipient + frozen account) produces one notice.
 # Paragraph-only template, so it reuses the placeholder helpers and needs no table
 # code. Like the bank letters, it is case-free and never persists the workbook.
@@ -5677,12 +5711,12 @@ _NOTICE35_COL_VARIANTS = {
     "bank": ("BANK NAME", "BANK"),
     "account": ("ACCOUNT NO", "BANK ACCOUNT", "ACCOUNT NUMBER", "A/C NO"),
     "ifsc": ("IFSC", "IFSC CODE"),
-    "Reference": ("Reference No", "Reference COMPLAINT NUMBER", "Reference NO"),
+    "reference_no": ("REFERENCE NO", "REFERENCE NUMBER", "REF NO"),
 }
 
 
 def _parse_notice35_rows(storage):
-    """Validate and parse the uploaded recipient list for s.35 notices.
+    """Validate and parse the uploaded recipient list for Information Request Notices.
 
     Returns (rows, error_message); each row is a dict of the eight fields. Mirrors
     the hardening in _parse_bulk_accounts (sanitised filename, extension check,
@@ -5737,7 +5771,7 @@ def _parse_notice35_rows(storage):
             "bank": clean_str(record.get(resolved["bank"])) if resolved["bank"] else "",
             "account": account,
             "ifsc": clean_str(record.get(resolved["ifsc"])).upper() if resolved["ifsc"] else "",
-            "Reference": clean_str(record.get(resolved["Reference"])) if resolved["Reference"] else "",
+            "reference_no": clean_str(record.get(resolved["reference_no"])) if resolved["reference_no"] else "",
         })
 
     if not rows:
@@ -5746,7 +5780,7 @@ def _parse_notice35_rows(storage):
 
 
 def _render_notice35(row, context):
-    """One s.35(3) notice for a single recipient, filled from the row + form context."""
+    """One Information Request Notice for a single recipient, filled from the row + form context."""
     template_path = resource_path(NOTICE35_TEMPLATE_NAME)
     if not os.path.exists(template_path):
         logger.error("Notice-35 template missing at %s", template_path)
@@ -5754,13 +5788,14 @@ def _render_notice35(row, context):
 
     doc = Document(template_path)
     mapping = {
-        "{{Cr_No}}": context["crime_no"],
-        "{{Acknowledgement No}}": context["Acknowledgement No"],
-        "{{Police_Station}}": context["police_station"],
+        "{{Org_Name}}": ORG_NAME,
+        "{{Case_Ref}}": context["case_ref"],
+        "{{Ack_Ref}}": context["ack_ref"],
+        "{{Unit}}": context["unit"],
         "{{Report_DateTime}}": context["report_datetime"],
-        "{{IO_Name}}": context["officer_name"],
-        "{{IO_Designation}}": context["officer_designation"],
-        "{{IO_Contact}}": context["officer_phone"],
+        "{{Analyst_Name}}": context["analyst_name"],
+        "{{Analyst_Designation}}": context["analyst_designation"],
+        "{{Analyst_Contact}}": context["analyst_phone"],
         "{{Name}}": row["name"] or "________",
         "{{SonOf}}": row["son_of"] or "________",
         "{{Address}}": row["address"] or "________",
@@ -5768,7 +5803,7 @@ def _render_notice35(row, context):
         "{{Bank_Name}}": row["bank"] or "________",
         "{{Account_No}}": row["account"] or "________",
         "{{IFSC}}": row["ifsc"] or "________",
-        "{{Reference No}}": row["Reference"] or "________",
+        "{{Reference_No}}": row["reference_no"] or "________",
     }
     _replace_bulk_placeholders(doc, mapping)
     return doc
@@ -5777,7 +5812,7 @@ def _render_notice35(row, context):
 @app.route("/notice_35", methods=["GET"])
 @login_required
 def notice35():
-    """The s.35 appearance-notice workbench, reached from the sidebar."""
+    """The Information Request Notice workbench, reached from the sidebar."""
     log_usage("view_notice_35")
     return render_template("notice_35.html")
 
@@ -5786,7 +5821,7 @@ def notice35():
 @login_required
 @limiter.limit("20 per hour")
 def generate_notice35():
-    """Build one Information Request Notice notice per recipient, from an uploaded list (bulk) or
+    """Build one Information Request Notice per recipient, from an uploaded list (bulk) or
     one typed recipient (individual). Individual mode is a single-row front door onto
     the same render as bulk, so the notice output is identical."""
     try:
@@ -5803,7 +5838,7 @@ def generate_notice35():
                 "bank": (request.form.get("bank") or "").strip(),
                 "account": account,
                 "ifsc": (request.form.get("ifsc") or "").strip().upper(),
-                "Reference": (request.form.get("Reference") or "").strip(),
+                "reference_no": (request.form.get("reference_no") or "").strip(),
             }]
         else:
             rows, parse_error = _parse_notice35_rows(request.files.get("excel_file"))
@@ -5811,21 +5846,21 @@ def generate_notice35():
                 return jsonify({"error": parse_error}), 400
 
         # Reuse the officer-contact validator: it checks the phone under
-        # 'officer_phone' and skips email when none is supplied.
-        contact = {"officer_phone": (request.form.get("officer_phone") or "").strip()}
+        # 'analyst_phone' and skips email when none is supplied.
+        contact = {"analyst_phone": (request.form.get("analyst_phone") or "").strip()}
         contact_error = _validate_officer_contact(contact)
         if contact_error is not None:
             return contact_error
 
         today = datetime.now().strftime("%d-%m-%Y")
         context = {
-            "crime_no": (request.form.get("crime_no") or "").strip() or DEFAULT_CRIME_NO,
-            "Acknowledgement No": (request.form.get("Acknowledgement No") or "").strip() or "________",
-            "police_station": (request.form.get("police_station") or "").strip() or "________",
+            "case_ref": (request.form.get("case_ref") or "").strip() or DEFAULT_CASE_REF,
+            "ack_ref": (request.form.get("ack_ref") or "").strip() or "________",
+            "unit": (request.form.get("unit") or "").strip() or "________",
             "report_datetime": (request.form.get("report_datetime") or "").strip() or today,
-            "officer_name": (request.form.get("officer_name") or "").strip() or "________",
-            "officer_designation": (request.form.get("officer_designation") or "").strip() or "________",
-            "officer_phone": contact["officer_phone"] or "________",
+            "analyst_name": (request.form.get("analyst_name") or "").strip() or "________",
+            "analyst_designation": (request.form.get("analyst_designation") or "").strip() or "________",
+            "analyst_phone": contact["analyst_phone"] or "________",
         }
 
         zip_buffer = io.BytesIO()
@@ -5849,7 +5884,7 @@ def generate_notice35():
         )
 
     except Exception as e:
-        logger.exception(f"Error generating s.35 notices: {e}")
+        logger.exception(f"Error generating information request notices: {e}")
         return jsonify({"error": MSG_DOC_GENERATION_ERROR}), 500
 
 
@@ -5942,7 +5977,7 @@ def view_all_complaints():
 @login_required
 @admin_required
 def assign_case():
-    """Admin assigns (or unassigns) a case to an Investigative Officer."""
+    """Admin assigns (or unassigns) a case to an Analyst."""
     ack_no = (request.form.get("ack_no") or "").strip()
     officer_id_raw = (request.form.get("officer_id") or "").strip()
 
@@ -6029,7 +6064,7 @@ def update_officer():
 
     # Only allow editing investigative officers via this view
     if user.role != ROLE_INVESTIGATIVE_OFFICER:
-        flash("Only Investigative Officers can be edited here.")
+        flash("Only Analysts can be edited here.")
         return redirect(url_for("view_officers"))
 
     # Update editable fields (keep it minimal)
@@ -6337,9 +6372,12 @@ _STATE_OK = lambda col=Transaction.state: and_(  # noqa: E731
     col.isnot(None), col != "", func.upper(func.trim(col)) != "UNKNOWN"
 )
 
-# Sample State only (accepts "Sample State" / "Sample State" / case variants)
-_TN_ONLY = lambda col=Transaction.state: (  # noqa: E731
-    func.upper(func.replace(func.trim(col), " ", "")) == "Sample State"
+# HOME_STATE only (accepts spacing/case variants of the configured state name).
+# With HOME_STATE unset the predicate is always-false, so the district breakdown
+# comes back empty rather than silently scoping to some arbitrary state.
+_HOME_STATE_ONLY = lambda col=Transaction.state: (  # noqa: E731
+    func.upper(func.replace(func.trim(col), " ", "")) == HOME_STATE.replace(" ", "")
+    if HOME_STATE else false()
 )
 
 
@@ -6379,28 +6417,28 @@ def _repeated_accounts_breakdown(rep_src, all_cases):
         key=lambda x: -x["mule_accounts"],
     )
     # Fix: Issue 7d — district-level repeated grouping (same style as repeated_by_state).
-    # Sample State districts only (user ask): other states appear as totals in
-    # repeated_by_state, not district-by-district.
-    # Robust TN matching: an account's headline state above is max() across all its
+    # HOME_STATE districts only: other states appear as totals in repeated_by_state,
+    # not district-by-district.
+    # Robust matching: an account's headline state above is max() across all its
     # transactions, which drops mixed-state accounts. Instead, count a repeated
-    # account here if ANY of its transactions is in Sample State (normalised, so raw
-    # "TN"/"Sample State" rows qualify too), grouped by its TN-side district.
+    # account here if ANY of its transactions is in HOME_STATE (normalised, so raw
+    # variants qualify too), grouped by its home-side district.
     rep_by_district = {}
-    if repeated:
+    if repeated and HOME_STATE:
         _accs = [r["account"] for r in repeated]
-        _tn_cities = {}  # account -> set of normalised TN districts
+        _home_cities = {}  # account -> set of normalised home-state districts
         for acc, st, ci in (
             rep_src.with_entities(Transaction.account_number, Transaction.state, Transaction.city)
             .filter(Transaction.account_number.in_(_accs))
             .distinct()
             .all()
         ):
-            if normalise_state(st) == _TAMIL_NADU:
-                _tn_cities.setdefault(acc, set()).add(normalise_city(ci))
-        for _cities in _tn_cities.values():
+            if normalise_state(st) == HOME_STATE:
+                _home_cities.setdefault(acc, set()).add(normalise_city(ci))
+        for _cities in _home_cities.values():
             named = sorted(c for c in _cities if c != "UNKNOWN")
             district = named[0] if named else "UNKNOWN"  # deterministic: prefer a real name
-            _key = (_TAMIL_NADU, district)
+            _key = (HOME_STATE, district)
             rep_by_district[_key] = rep_by_district.get(_key, 0) + 1
     repeated_by_district = sorted(
         ({"state": k[0], "district": k[1], "mule_accounts": v} for k, v in rep_by_district.items()),
@@ -6435,7 +6473,7 @@ def analytics_geo_breakdowns(ack_subq, all_cases=False):
             scoped.with_entities(
                 Transaction.state, Transaction.city, func.count(Transaction.id),
                 func.sum(Transaction.amount), func.count(func.distinct(Transaction.account_number)),
-            ).filter(_STATE_OK(), _TN_ONLY()).group_by(Transaction.state, Transaction.city)
+            ).filter(_STATE_OK(), _HOME_STATE_ONLY()).group_by(Transaction.state, Transaction.city)
             .order_by(desc(func.count(Transaction.id)))
         )
     ]
@@ -7229,10 +7267,10 @@ class _FundtrailPdf:
         tx = self.MARGIN + 72
         c.setFillColor(self.GOLD)
         c.setFont("Helvetica-Bold", 8)
-        c.drawString(tx, height - 32, "ORGANISATION ADDRESS")
+        c.drawString(tx, height - 32, ORG_ADDRESS)
         c.setFillColor(colors.white)
         c.setFont("Helvetica-Bold", 17)
-        c.drawString(tx, height - 52, "Investigating Organisation")
+        c.drawString(tx, height - 52, ORG_NAME)
         c.setFillColor(self.HEADSUB)
         c.setFont("Helvetica", 9.5)
         c.drawString(tx, height - 70, "Fund Trail Analysis  -  Put-On-Hold Money Trail")

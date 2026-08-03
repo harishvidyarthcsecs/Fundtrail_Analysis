@@ -32,21 +32,21 @@ FAILS = []
 
 HEADERS = ["Name", "S/o", "Address", "Mobile", "Bank Name", "Account No", "IFSC", "Reference No"]
 PEOPLE = [
-    ["Test Person One", "T. Guardian One", "No.512-A, Sample City, TN 630553", "9000000001",
-     "Punjab National Bank", "1000000000000001", "EXMP0000001", "REF0000000001"],
-    ["Anita Rao", "R. Rao", "12 MG Road, Chennai", "9000000001",
-     "HDFC Bank", "50100200300400", "HDFC0000567", "30012340000999"],
-    ["Karan Shah", "D. Shah", "8 Lake View, Coimbatore", "9812345678",
-     "ICICI Bank", "60011122233344", "ICIC0000890", "40098760001234"],
+    ["Test Person One", "T. Guardian One", "1 Example Street, Sample City, 000001", "9000000001",
+     "Example Bank", "1000000000000001", "EXMP0000001", "REF0000000001"],
+    ["Test Person Two", "T. Guardian Two", "2 Example Street, Sample City, 000002", "9000000002",
+     "Sample Bank", "1000000000000002", "SMPL0000002", "REF0000000002"],
+    ["Test Person Three", "T. Guardian Three", "3 Example Street, Sample City, 000003", "9000000003",
+     "Demo Bank", "1000000000000003", "DEMO0000003", "REF0000000003"],
 ]
 FORM = {
-    "crime_no": "42/2025 u/s 318(4) BNS",
-    "Acknowledgement No": "09.06.2025",
-    "police_station": "Sample Unit, CCW Hqrs, Chennai",
+    "case_ref": "CASE-42/2025",
+    "ack_ref": "09.06.2025",
+    "unit": "Sample Analysis Unit",
     "report_datetime": "10:00 am on 25-07-2026",
-    "officer_name": "Test Analyst",
-    "officer_designation": "Senior Analyst",
-    "officer_phone": "+919000000009",
+    "analyst_name": "Test Analyst",
+    "analyst_designation": "Senior Analyst",
+    "analyst_phone": "+919000000009",
 }
 
 
@@ -79,7 +79,7 @@ with app.app_context():
     db.create_all()
     user = User.query.filter_by(username="n35_io").first()
     if not user:
-        user = User(username="n35_io", role="Investigative Officer")
+        user = User(username="n35_io", role="Analyst")
         user.set_password("Passw0rd!123")
         db.session.add(user)
         db.session.commit()
@@ -93,7 +93,7 @@ client = app.test_client()
 with client.session_transaction() as sess:
     sess["_user_id"] = user_id
     sess["username"] = "n35_io"
-    sess["role"] = "Investigative Officer"
+    sess["role"] = "Analyst"
 
 print("\n[2] parsing (unit)")
 rows, err = _parse_notice35_rows(
@@ -114,10 +114,10 @@ if resp.status_code == 200:
     names = zf.namelist()
     check("one docx per recipient (3)", len(names) == 3)
 
-    TestOne = [n for n in names if "TestOne" in n]
-    doc = Document(io.BytesIO(zf.read(TestOne[0]))) if TestOne else None
+    target = [n for n in names if "Test_Person_One" in n or "Test Person One" in n]
+    doc = Document(io.BytesIO(zf.read(target[0]))) if target else None
     if doc is None:
-        check("TestOne notice present", False)
+        check("first recipient notice present", False)
     else:
         text = "\n".join(p.text for p in doc.paragraphs)
         check("no {{placeholder}} survives", not re.findall(r"\{\{[^}]*\}\}", text))
@@ -125,10 +125,10 @@ if resp.status_code == 200:
         check("father name filled", "T. Guardian One" in text)
         check("account no filled", "1000000000000001" in text)
         check("ifsc filled", "EXMP0000001" in text)
-        check("Reference complaint filled", "REF0000000001" in text)
-        check("crime no (form) filled", "42/2025 u/s 318(4) BNS" in text)
+        check("reference number filled", "REF0000000001" in text)
+        check("case ref (form) filled", "CASE-42/2025" in text)
         check("report date-time (form) filled", "10:00 am on 25-07-2026" in text)
-        check("IO name (form) filled", "Test Analyst" in text)
+        check("analyst name (form) filled", "Test Analyst" in text)
 
 print("\n[4] rejects & bad input")
 bad = post(client, payload=io.BytesIO(b"MZ\x90\x00 not xlsx"), filename="p.xlsx")
@@ -147,7 +147,7 @@ ind = dict(FORM)
 ind["mode"] = "individual"
 ind.update({"name": "Solo Suspect", "son_of": "P. Father", "address": "9 Test St, Madurai",
             "mobile": "9000012345", "bank": "Axis Bank", "account": "91234567890123",
-            "ifsc": "UTIB0000123", "Reference": "55500011122233"})
+            "ifsc": "UTIB0000123", "reference_no": "55500011122233"})
 r = client.post("/generate_notice35", data=ind, content_type="multipart/form-data")
 check("individual POST succeeds", r.status_code == 200)
 if r.status_code == 200:
@@ -157,7 +157,7 @@ if r.status_code == 200:
     check("individual: no {{placeholder}} survives", not re.findall(r"\{\{[^}]*\}\}", t))
     check("individual: typed name filled", "Solo Suspect" in t)
     check("individual: typed account filled", "91234567890123" in t)
-    check("individual: typed Reference filled", "55500011122233" in t)
+    check("individual: typed reference_no filled", "55500011122233" in t)
 
 miss = dict(FORM)
 miss["mode"] = "individual"
